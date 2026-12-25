@@ -211,19 +211,19 @@ class DepthCamera:
             # A filtered pixel carries no trusted depth, so like dropout it clears nothing.
             depth = np.where(flying_pixel_mask(depth, self.config.flying_pixel_jump), 0.0, depth)
 
-        on_removed_body = np.isin(body_ids, [int(i) for i in excluded_body_ids])
+        valid = depth > 0
         if robot_filter is None:
-            on_removed_body |= np.isin(body_ids, list(self.scene.robot_body_ids))
+            robot_mask = valid & np.isin(body_ids, list(self.scene.robot_body_ids))
         else:
-            valid = depth > 0
-            seen = back_project(depth, self.intrinsics, position, rotation, valid)
-            on_removed_body[valid] |= robot_filter(seen)
-        keep = (depth > 0) & ~on_removed_body
+            robot_mask = np.zeros_like(valid)
+            robot_mask[valid] = robot_filter(back_project(depth, self.intrinsics, position, rotation, valid))
+        removed = robot_mask | (valid & np.isin(body_ids, [int(i) for i in excluded_body_ids]))
+        keep = valid & ~removed
 
         # Rays that clear space without a hit: up to the robot or a held object,
         # and up to max range where nothing is within range. A pixel lost to
         # dropout carries no information, so it clears nothing.
-        removed_endpoints = back_project(depth, self.intrinsics, position, rotation, (depth > 0) & on_removed_body)
+        removed_endpoints = back_project(depth, self.intrinsics, position, rotation, removed)
         empty_endpoints = self._max_range_endpoints(clean_depth == 0, position, rotation)
         return SensorFrame(
             depth=depth,
@@ -231,6 +231,7 @@ class DepthCamera:
             intrinsics=self.intrinsics,
             camera_position=position,
             camera_rotation=rotation,
+            robot_mask=robot_mask,
             points=back_project(depth, self.intrinsics, position, rotation, keep),
             point_body_ids=body_ids[keep].astype(np.int32),
             arm_qpos=self.scene.reported_arm_qpos,

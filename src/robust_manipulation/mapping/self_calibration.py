@@ -4,7 +4,8 @@ Each camera's extrinsic calibration is off by a few millimeters and a fraction o
 a degree. Registering cameras to each other leaves the error they share against
 the robot, which is what makes the fingers miss. A real cell knows two things
 without ground truth: its table top is flat at a known height, and its robot has
-a known shape (the URDF) at the joint angles the encoders report. Rigid ICP
+a known shape (the URDF) at the joint angles the encoders report. Which pixels
+show the robot is the robot filter's call (D2), right or wrong. Rigid ICP
 moves the camera so that what it sees of both lies on what is known. The table
 fixes height, roll and pitch; the robot fixes the rest.
 
@@ -100,7 +101,7 @@ def calibrate_frames(
     prior = CalibrationPrior.from_config(camera) if camera.self_calibration_prior else None
     rotation, translation = solve_correction(
         table_points(frames, workspace),
-        robot_points(frames, scene.robot_body_ids),
+        robot_points(frames),
         robot,
         frames[0].camera_position,
         prior,
@@ -119,18 +120,15 @@ def table_points(frames: list[SensorFrame], workspace: WorkspaceConfig) -> np.nd
     return points[np.all(np.abs(points[:, :2] - center) <= half_size, axis=1)]
 
 
-def robot_points(frames: list[SensorFrame], robot_body_ids: Iterable[int]) -> np.ndarray:
-    """The points seen on the robot, which the frames' `points` leave out (D2)."""
-    ids = list(robot_body_ids)
+def robot_points(frames: list[SensorFrame]) -> np.ndarray:
+    """The points the robot filter took for the robot's, which `points` leave out (D2).
+
+    A filter from the joint state also takes whatever else lies within its margin,
+    and may miss parts of the robot.
+    """
     return np.vstack(
         [
-            back_project(
-                f.depth,
-                f.intrinsics,
-                f.camera_position,
-                f.camera_rotation,
-                (f.depth > 0) & np.isin(f.body_ids, ids),
-            )
+            back_project(f.depth, f.intrinsics, f.camera_position, f.camera_rotation, f.robot_mask)
             for f in frames
         ]
     )

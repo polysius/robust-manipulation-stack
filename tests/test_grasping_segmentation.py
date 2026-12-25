@@ -50,6 +50,7 @@ def test_label_segmenter_selects_the_body():
     frame = SensorFrame(
         depth=np.zeros((2, 2), np.float32),
         body_ids=np.zeros((2, 2), np.int32),
+        robot_mask=np.zeros((2, 2), bool),
         intrinsics=CameraIntrinsics(2, 2, 1.0, 1.0, 1.0, 1.0),
         camera_position=np.zeros(3),
         camera_rotation=np.eye(3),
