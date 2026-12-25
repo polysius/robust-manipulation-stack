@@ -43,6 +43,10 @@ def _with_planner(**changes):
     return lambda config: replace(config, planner=replace(config.planner, **changes))
 
 
+def _with_grasp(**changes):
+    return lambda config: replace(config, grasp=replace(config.grasp, **changes))
+
+
 def _with_camera(**changes):
     return lambda config: replace(config, camera=replace(config.camera, **changes))
 
@@ -53,7 +57,7 @@ def _with_camera(**changes):
 SECOND_VIEW = ((0.55, -1.10, 0.80), (0.50, 0.0, 0.0))
 
 # Named changes to the default configuration: D2's policy, D1's threshold sweep,
-# D3's samplers and the second view D2 asks for.
+# D3's samplers, the second view D2 asks for and the grasp module's baselines.
 VARIANTS = {
     "default": lambda config: config,
     "unknown-free": _with_map(unknown_policy="free"),
@@ -64,6 +68,8 @@ VARIANTS = {
     "sampler-halton": _with_planner(sampler="halton"),
     "two-views": _with_camera(extra_views=(SECOND_VIEW,)),
     "fingers-in-unknown": _with_map(fingers_enter_unknown=True),
+    "grasp-centroid": _with_grasp(strategy="centroid"),
+    "grasp-unranked": _with_grasp(strategy="unranked"),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

@@ -37,8 +37,7 @@ from robust_manipulation.data import (
 from robust_manipulation.evaluation.oracle import GroundTruthChecker, path_collides
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
 from robust_manipulation.grasping.filtering import reachable_grasps
-from robust_manipulation.grasping.pca_grasps import generate_candidates
-from robust_manipulation.grasping.scoring import rank_candidates
+from robust_manipulation.grasping.proposal import propose_grasps
 from robust_manipulation.grasping.segmentation import target_points_from_labels
 from robust_manipulation.guarded_approach import guarded_approach
 from robust_manipulation.mapping import (
@@ -175,16 +174,16 @@ def run_trial(
 
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
-        candidates = generate_candidates(
-            perception.target_points, grasp_config, perception.camera_positions
+        # In the order to try them: best first, or a baseline's own order.
+        proposed = propose_grasps(
+            perception.target_points, grasp_config, perception.camera_positions, rng
         )
-        ranked = rank_candidates(candidates, perception.target_points, rng, config=grasp_config)
         # Only the first few are planned, so the filter stops there instead of
         # solving IK for every candidate.
         reachable = reachable_grasps(
-            ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
+            proposed, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
         )
-    result = TrialResult("no_grasp", candidates=len(candidates), reachable=len(reachable), timings=timings)
+    result = TrialResult("no_grasp", candidates=len(proposed), reachable=len(reachable), timings=timings)
     result.clamp_min_share, result.clamp_max_share = at_min, at_max
     result.freed_voxels = count_freed_voxels(
         perception.voxels, config.map, config.workspace, perception.frustum, _start_body(robot, config, q_start)
@@ -205,17 +204,17 @@ def run_trial(
             result.outcome = "no_plan"
         # With no candidates at all there is nothing for the map to have blocked,
         # so neither question applies and both stay None.
-        if ranked:
+        if proposed:
             with _timed(timings, "blocked_by_unknown"):
                 result.blocked_by_unknown = succeeds_with_unknown_free(
-                    perception, config, robot, q_start, ranked, planner_rng
+                    perception, config, robot, q_start, proposed, planner_rng
                 )
         # D1 counts a trial as false-blocked whenever the map rules out a plan that
         # the true scene allows, including when it rules out every grasp pose.
-        if run_oracle and ranked:
+        if run_oracle and proposed:
             with _timed(timings, "oracle"):
                 result.false_blocked = oracle_finds_plan(
-                    ground_truth, robot, config, rng, q_start, ranked, scene.target_body_id
+                    ground_truth, robot, config, rng, q_start, proposed, scene.target_body_id
                 )
         return result
 

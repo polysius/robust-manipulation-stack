@@ -42,7 +42,7 @@ Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is se
 .venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
 ```
 
-The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy, D1's occupancy thresholds and D3's samplers; `--help` lists them.
+The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy, D1's occupancy thresholds, D3's samplers and the grasp module's baselines; `--help` lists them.
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
