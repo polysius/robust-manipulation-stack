@@ -26,7 +26,8 @@ COLLISION_GEOM_GROUP = 3  # Menagerie's `collision` default class
 FINGER_BODIES = ("left_finger", "right_finger")
 
 # Spheres per body. The fingers get many small ones, because grasps bring them
-# within a couple of centimeters of the table and the target.
+# within a couple of centimeters of the table and the target. The hand's count
+# includes its palm spheres (see fit_hand_spheres).
 SPHERES_PER_BODY = {
     "link0": 5,
     "link1": 6,
@@ -36,7 +37,7 @@ SPHERES_PER_BODY = {
     "link5": 10,
     "link6": 6,
     "link7": 5,
-    "hand": 12,
+    "hand": 15,
     "left_finger": 8,
     "right_finger": 8,
 }
@@ -56,9 +57,19 @@ NEVER_COLLIDING_BODIES = frozenset(
 # Large mesh triangles are split before clustering, so no single one inflates a sphere.
 MAX_TRIANGLE_EDGE = 0.03
 MAX_FINGER_TRIANGLE_EDGE = 0.008
+MAX_HAND_TRIANGLE_EDGE = 0.008
 SPHERE_FIT_STARTS = 3
 SPHERE_REFINEMENTS = 8
 ENCLOSING_BALL_STEPS = 30
+
+# The palm is the hand's flat face towards the TCP, long in y and narrow in x. Grasps
+# can only reach as deep as the spheres in front of it allow, so it is covered by
+# two rows of equal spheres set back to bulge only slightly past it.
+PALM_SPHERE_RADIUS = 0.038
+PALM_SPHERE_BULGE = 0.006  # how far the spheres reach past the palm
+PALM_ROW_OFFSET = 0.008  # x of each row, either side of the hand's midplane
+PALM_SPHERES_PER_ROW = 6
+PALM_END_INSET = 0.024  # y from each end of the hand to the outermost sphere centers
 
 IK_POSITION_TOLERANCE = 0.002  # meters
 IK_ROTATION_TOLERANCE = np.radians(1.0)
@@ -142,6 +153,31 @@ def fit_spheres(triangles: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarr
     return min(covers, key=lambda cover: cover[1].max())
 
 
+def fit_hand_spheres(triangles: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """Cover the hand with `count` spheres that stay close behind its palm.
+
+    fit_spheres only keeps spheres small, and they bulge a few centimeters past a
+    flat face. Here the palm spheres are placed first, and whatever they leave
+    uncovered, at the back of the hand, is fitted as usual.
+    """
+    palm_centers = _palm_sphere_centers(triangles)
+    corner_distances = np.linalg.norm(triangles[:, None] - palm_centers[None, :, None], axis=3)
+    covered = (corner_distances.max(axis=2) <= PALM_SPHERE_RADIUS).any(axis=1)
+    back_centers, back_radii = fit_spheres(triangles[~covered], count - len(palm_centers))
+
+    palm_radii = np.full(len(palm_centers), PALM_SPHERE_RADIUS)
+    return np.concatenate([palm_centers, back_centers]), np.concatenate([palm_radii, back_radii])
+
+
+def _palm_sphere_centers(triangles: np.ndarray) -> np.ndarray:
+    """Two rows of sphere centers along y, behind the face with the largest z."""
+    lowest = triangles.min(axis=(0, 1))
+    highest = triangles.max(axis=(0, 1))
+    y = np.linspace(lowest[1] + PALM_END_INSET, highest[1] - PALM_END_INSET, PALM_SPHERES_PER_ROW)
+    z = highest[2] + PALM_SPHERE_BULGE - PALM_SPHERE_RADIUS
+    return np.array([(x, y_k, z) for x in (-PALM_ROW_OFFSET, PALM_ROW_OFFSET) for y_k in y])
+
+
 def _fit_from_kmeans(
     triangles: np.ndarray, count: int, seed: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -200,9 +236,13 @@ def _fit_robot_spheres(xml_path: Path) -> _Spheres:
     body_ids, body_names, centers, radii = [], [], [], []
     for name, count in SPHERES_PER_BODY.items():
         body_id = model.body(name).id
-        max_edge = MAX_FINGER_TRIANGLE_EDGE if name in FINGER_BODIES else MAX_TRIANGLE_EDGE
-        triangles = subdivide_triangles(collision_triangles(model, body_id), max_edge)
-        body_centers, body_radii = fit_spheres(triangles, count)
+        triangles = collision_triangles(model, body_id)
+        if name == "hand":
+            triangles = subdivide_triangles(triangles, MAX_HAND_TRIANGLE_EDGE)
+            body_centers, body_radii = fit_hand_spheres(triangles, count)
+        else:
+            max_edge = MAX_FINGER_TRIANGLE_EDGE if name in FINGER_BODIES else MAX_TRIANGLE_EDGE
+            body_centers, body_radii = fit_spheres(subdivide_triangles(triangles, max_edge), count)
         body_ids += [body_id] * len(body_radii)
         body_names += [name] * len(body_radii)
         centers.append(body_centers)
