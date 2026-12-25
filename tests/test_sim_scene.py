@@ -1,0 +1,69 @@
+import mujoco
+import numpy as np
+import pytest
+
+from robust_manipulation.config import StackConfig
+from robust_manipulation.sim.camera import DepthCamera
+from robust_manipulation.sim.scene import (
+    COLLISION_GROUP,
+    ObjectPlacement,
+    SceneSpec,
+    build_scene,
+    sample_scene_spec,
+    visible_share,
+    world_vertices,
+)
+
+pytestmark = pytest.mark.sim
+
+
+def test_objects_rest_on_the_table_and_stay_put():
+    spec = SceneSpec(
+        placements=[
+            ObjectPlacement("005_tomato_soup_can", "ycb", (0.45, -0.2), yaw=1.0),
+            ObjectPlacement("025_mug", "ycb", (0.55, 0.15), yaw=0.5),
+            ObjectPlacement("box_0", "box", (0.40, 0.2), size=(0.05, 0.05, 0.1)),
+            ObjectPlacement("cylinder_0", "cylinder", (0.65, -0.1), size=(0.03, 0.1)),
+        ],
+        target="005_tomato_soup_can",
+    )
+    scene = build_scene(spec, StackConfig())
+    settled = scene.data.xipos.copy()
+
+    for _ in range(500):
+        mujoco.mj_step(scene.model, scene.data)
+
+    assert np.abs(scene.data.xipos - settled).max() < 1e-3
+    with DepthCamera(scene) as camera:
+        frame = camera.capture(np.random.default_rng(0))
+    for placement in spec.placements:
+        points = frame.points[frame.point_body_ids == scene.body_ids[placement.name]]
+        assert len(points) > 100
+        assert points[:, 2].min() > -0.01
+        center_of_mass = scene.data.xipos[scene.body_ids[placement.name]]
+        np.testing.assert_allclose(center_of_mass[:2], placement.xy, atol=0.02)
+
+
+def test_every_obstacle_geom_is_in_the_collision_group():
+    spec = sample_scene_spec(np.random.default_rng(1), StackConfig())
+    model = build_scene(spec, StackConfig()).model
+    colliding = model.geom_contype != 0
+
+    assert np.all(model.geom_group[colliding] == COLLISION_GROUP)
+    assert not np.any(model.geom_group[~colliding] == COLLISION_GROUP)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_sampled_scenes_hide_an_object_but_not_the_target(seed):
+    config = StackConfig()
+    spec = sample_scene_spec(np.random.default_rng(seed), config)
+    occluder, hidden = spec.placements[:2]
+
+    assert spec.target not in (occluder.name, hidden.name)
+    assert visible_share(hidden, [occluder], config.camera) == 0.0
+    target = next(p for p in spec.placements if p.name == spec.target)
+    others = [p for p in spec.placements if p is not target]
+    assert visible_share(target, others, config.camera) >= 0.5
+    for placement in spec.placements:
+        low = world_vertices(placement)[:, :2].min(axis=0)
+        assert low[0] > config.workspace.table_center[0] - config.workspace.table_half_size[0]
