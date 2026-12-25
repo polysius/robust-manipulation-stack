@@ -350,6 +350,17 @@ _GAP = 0.02  # free space between footprints
 _MIN_VISIBLE_SHARE = 0.5  # of the target's surface points
 _MAX_ATTEMPTS = 200
 
+# The narrow reach (D3): the target in a slot between two tall walls. Across the slot the hand
+# with its collision spheres and padding needs about 11 cm, so the gap leaves a few centimeters.
+_SLOT_TARGETS = ("010_potted_meat_can", "061_foam_brick")  # low, with one narrow side
+_SLOT_GAP = (0.14, 0.17)  # between the walls' inner faces
+_SLOT_WALL_LENGTH = (0.12, 0.16)  # along the slot
+_SLOT_WALL_THICKNESS = 0.04
+_SLOT_WALL_HEIGHT = (0.16, 0.20)  # over twice the target, so the fingers reach down between them
+_SLOT_X = (0.45, 0.60)
+_SLOT_Y = (-0.15, 0.15)
+_SLOT_MAX_TURN = 0.3  # radians away from the camera's line of sight
+
 
 def footprint_radius(placement: ObjectPlacement) -> float:
     vertices = world_vertices(placement)
@@ -485,11 +496,57 @@ def _try_sample(
     return SceneSpec(placements=placed, target=target_name)
 
 
+def _narrowest_yaw(name: str, slot_yaw: float) -> float:
+    """The yaw that turns the object's narrow side along the slot.
+
+    The hand is long along the line the fingers close on, so between two walls it
+    only fits when the fingers close along the slot.
+    """
+
+    def length_along_slot(yaw: float) -> float:
+        vertices = world_vertices(ObjectPlacement(name, "ycb", (0.0, 0.0), yaw))
+        return float(np.ptp(vertices[:, :2] @ [np.cos(slot_yaw), np.sin(slot_yaw)]))
+
+    return float(min(np.linspace(-np.pi, np.pi, 72, endpoint=False), key=length_along_slot))
+
+
+def _try_sample_narrow_reach(rng: np.random.Generator, camera: CameraConfig) -> SceneSpec | None:
+    center = np.array([rng.uniform(*_SLOT_X), rng.uniform(*_SLOT_Y)])
+    # The slot opens toward the camera, which can therefore see down into it.
+    toward_camera = np.subtract(camera.position[:2], center)
+    slot_yaw = float(np.arctan2(toward_camera[1], toward_camera[0]))
+    slot_yaw += float(rng.uniform(-_SLOT_MAX_TURN, _SLOT_MAX_TURN))
+    across = np.array([-np.sin(slot_yaw), np.cos(slot_yaw)])
+
+    name = str(rng.choice(_SLOT_TARGETS))
+    target = ObjectPlacement(name, "ycb", tuple(center.tolist()), _narrowest_yaw(name, slot_yaw))
+
+    offset = (rng.uniform(*_SLOT_GAP) + _SLOT_WALL_THICKNESS) / 2
+    walls = [
+        ObjectPlacement(
+            name=f"wall_{index}",
+            kind="box",
+            xy=tuple((center + side * offset * across).tolist()),
+            yaw=slot_yaw,
+            size=(
+                float(rng.uniform(*_SLOT_WALL_LENGTH)),
+                _SLOT_WALL_THICKNESS,
+                float(rng.uniform(*_SLOT_WALL_HEIGHT)),
+            ),
+        )
+        for index, side in enumerate((-1.0, 1.0))
+    ]
+    if visible_share(target, walls, camera) < _MIN_VISIBLE_SHARE:
+        return None
+    return SceneSpec(placements=[target, *walls], target=name)
+
+
 def sample_scene_spec(
     rng: np.random.Generator,
     config: StackConfig,
     hidden_obstacle: bool = True,
     target_beside_hidden: bool = False,
+    narrow_reach: bool = False,
 ) -> SceneSpec:
     """A random reachable tabletop scene with a visible, graspable target.
 
@@ -497,11 +554,19 @@ def sample_scene_spec(
     the first two placements are an occluder and an object it hides from the camera.
     With `target_beside_hidden` as well, the target stands next to the hidden
     object, so a grasp that treats the unseen gap as free can hit it (D2).
+
+    `narrow_reach` makes a different scene: only the target, in a slot between two
+    tall walls (D3). It takes `hidden_obstacle=False`.
     """
     if target_beside_hidden and not hidden_obstacle:
         raise ValueError("target_beside_hidden needs a hidden obstacle")
+    if narrow_reach and hidden_obstacle:
+        raise ValueError("a narrow reach has no hidden obstacle")
     for _ in range(_MAX_ATTEMPTS):
-        spec = _try_sample(rng, config.camera, hidden_obstacle, target_beside_hidden)
+        if narrow_reach:
+            spec = _try_sample_narrow_reach(rng, config.camera)
+        else:
+            spec = _try_sample(rng, config.camera, hidden_obstacle, target_beside_hidden)
         if spec is not None:
             return spec
     raise RuntimeError("could not sample a scene")

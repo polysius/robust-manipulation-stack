@@ -87,3 +87,27 @@ def test_beside_scenes_stand_the_target_next_to_the_hidden_object(seed):
 def test_beside_scenes_need_a_hidden_object():
     with pytest.raises(ValueError):
         sample_scene_spec(np.random.default_rng(0), StackConfig(), hidden_obstacle=False, target_beside_hidden=True)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_narrow_reach_scenes_wall_the_target_into_a_slot(seed):
+    config = StackConfig()
+    spec = sample_scene_spec(
+        np.random.default_rng(seed), config, hidden_obstacle=False, narrow_reach=True
+    )
+    target, *walls = spec.placements
+
+    assert target.name == spec.target and len(walls) == 2
+    assert visible_share(target, walls, config.camera) >= 0.5
+    across = np.array([-np.sin(walls[0].yaw), np.cos(walls[0].yaw)])
+    offsets = [np.dot(np.subtract(wall.xy, target.xy), across) for wall in walls]
+    assert offsets[0] == pytest.approx(-offsets[1])
+    gap = abs(offsets[1] - offsets[0]) - walls[0].size[1]
+    assert 0.14 <= gap <= 0.17
+    target_top = world_vertices(target)[:, 2].max()
+    assert all(wall.size[2] > 1.5 * target_top for wall in walls)
+
+
+def test_a_narrow_reach_has_no_hidden_obstacle():
+    with pytest.raises(ValueError):
+        sample_scene_spec(np.random.default_rng(0), StackConfig(), narrow_reach=True)
