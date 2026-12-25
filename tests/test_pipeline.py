@@ -3,9 +3,9 @@ import pytest
 
 from robust_manipulation.config import StackConfig
 from robust_manipulation.evaluation.run import VARIANTS, format_summary, summarize
-from robust_manipulation.pipeline import run_trial
+from robust_manipulation.pipeline import run_trial, sense
 from robust_manipulation.planning.robot_model import PandaModel
-from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec
+from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
 
 
 @pytest.mark.sim
@@ -39,6 +39,38 @@ def test_the_no_rules_variant_switches_off_both_rules_and_the_exception():
     assert config.map.unknown_policy == "occupied"
     assert not (config.map.robot_filter or config.map.cell_model or config.map.grasp_exception)
     assert config.planner == StackConfig().planner
+
+
+def test_one_camera_by_default_and_a_second_one_in_the_two_views_variant():
+    default = StackConfig().camera
+    two_views = VARIANTS["two-views"](StackConfig()).camera
+
+    assert default.extra_views == () and default.views() == [default]
+    primary, second = two_views.views()
+    assert primary == default
+    assert (second.position, second.target) == two_views.extra_views[0]
+    assert second.extra_views == ()
+
+
+@pytest.mark.sim
+def test_a_second_view_leaves_the_primary_cameras_images_and_the_trial_stream_alone():
+    spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
+
+    def sensed(variant):
+        config = VARIANTS[variant](StackConfig())
+        rng = np.random.default_rng(3)
+        perception = sense(build_scene(spec, config), config, rng)
+        return config.camera.frames, perception, rng.random()
+
+    frames, one, next_draw_one = sensed("default")
+    _, two, next_draw_two = sensed("two-views")
+
+    assert next_draw_one == next_draw_two
+    assert len(two.frames) == 2 * frames
+    for alone, paired in zip(one.frames, two.frames[:frames]):
+        np.testing.assert_array_equal(alone.depth, paired.depth)
+    assert len(two.camera_positions) == 2
+    assert len(two.view_target_points[1]) > 0
 
 
 def test_summary_counts_outcomes_and_oracle_runs():

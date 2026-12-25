@@ -7,7 +7,7 @@ here so a trial can flip them without touching code.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -28,7 +28,11 @@ class WorkspaceConfig:
 
 @dataclass
 class CameraConfig:
-    """A fixed depth camera looking at the table from the far side (D1, D2)."""
+    """A fixed depth camera looking at the table from the far side (D1, D2).
+
+    This is the primary camera, and by default the only one (D4). `extra_views`
+    mounts more fixed cameras with the same sensor to see into its shadows.
+    """
 
     position: tuple[float, float, float] = (1.45, 0.0, 0.80)
     target: tuple[float, float, float] = (0.50, 0.0, 0.0)
@@ -54,6 +58,13 @@ class CameraConfig:
     # Camera pose error drawn once per trial (D4 red team): the largest real error for a fixed camera.
     extrinsic_position_sigma: float = 0.005
     extrinsic_rotation_sigma_degrees: float = 0.5
+    # One (position, target) pair per additional fixed camera.
+    extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
+
+    def views(self) -> list[CameraConfig]:
+        """One single-camera config per camera, the primary first."""
+        poses = [(self.position, self.target), *self.extra_views]
+        return [replace(self, position=position, target=target, extra_views=()) for position, target in poses]
 
 
 @dataclass

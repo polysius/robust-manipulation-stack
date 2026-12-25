@@ -127,6 +127,11 @@ def camera_pose(camera: CameraConfig) -> tuple[np.ndarray, np.ndarray]:
     return position, np.column_stack([right, up, back])
 
 
+def camera_name(view: int) -> str:
+    """The MuJoCo name of a view's camera; view 0 is the primary one."""
+    return "depth" if view == 0 else f"depth_{view}"
+
+
 def _yaw_rotation(yaw: float) -> np.ndarray:
     c, s = np.cos(yaw), np.sin(yaw)
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
@@ -192,11 +197,11 @@ def _add_table(spec: mujoco.MjSpec, config: StackConfig) -> None:
     spec.worldbody.add_light(pos=(0.5, 0.0, 2.0), dir=(0.0, 0.0, -1.0))
 
 
-def _add_camera(spec: mujoco.MjSpec, camera: CameraConfig) -> None:
+def _add_camera(spec: mujoco.MjSpec, camera: CameraConfig, name: str) -> None:
     position, rotation = camera_pose(camera)
     quat = np.zeros(4)
     mujoco.mju_mat2Quat(quat, rotation.flatten())
-    spec.worldbody.add_camera(name="depth", pos=position, quat=quat, fovy=camera.fovy_degrees)
+    spec.worldbody.add_camera(name=name, pos=position, quat=quat, fovy=camera.fovy_degrees)
     spec.visual.global_.offwidth = max(camera.width, spec.visual.global_.offwidth)
     spec.visual.global_.offheight = max(camera.height, spec.visual.global_.offheight)
     # Clip planes are multiples of the model extent; fix it so they do not move with the objects.
@@ -308,7 +313,8 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
     mjspec.option.impratio = 10.0
     _prepare_robot(mjspec)
     _add_table(mjspec, config)
-    _add_camera(mjspec, config.camera)
+    for index, view in enumerate(config.camera.views()):
+        _add_camera(mjspec, view, camera_name(index))
     for placement in spec.placements:
         _add_object(mjspec, placement)
     _add_grasp_weld(mjspec, spec.target)
@@ -336,7 +342,7 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
         body_ids=body_ids,
         target_body_id=body_ids[spec.target],
         robot_body_ids=_robot_body_ids(model),
-        camera_id=model.camera("depth").id,
+        camera_id=model.camera(camera_name(0)).id,
         initial_qpos=data.qpos.copy(),
         initial_ctrl=data.ctrl.copy(),
     )
