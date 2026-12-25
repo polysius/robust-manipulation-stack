@@ -2,7 +2,7 @@
 
 Answers to the four open questions from the README. D1 and D2 decide how the occupancy map talks to the PRM planner. D3 decides what the planner's sampler is, and D4 what the evaluation runs on.
 
-Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed".
+Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed". The sampler study changed when D3's end-biased samples are drawn, which also awaits review.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
 
@@ -107,7 +107,7 @@ Answers open question 2: does "stratified" mean the sampler (cell-based sampling
 
 Every sampler runs under the same policy: nodes are checked when drawn, edges lazily (term 10). Budgets count collision checks, not seconds, so results do not depend on machine load.
 
-On top of any sampler, a fixed share of samples (start at a quarter) is drawn near each query's start and goal, Gaussian around those configurations, for the narrow passages that even coverage misses (term 9). For the approach query that is the pre-grasp end, for the transfer query the post-lift start. These samples are drawn again for every query, since the pre-grasp changes with every grasp fallback and the map with every scan. The share is reported as its own ablation.
+On top of any sampler, a fixed share of samples (start at a quarter) is drawn near each query's start and goal, Gaussian around those configurations, for the narrow passages that even coverage misses (term 9). For the approach query that is the pre-grasp end, for the transfer query the post-lift start. These samples are drawn again for every query, since the pre-grasp changes with every grasp fallback and the map with every scan. The share is reported as its own ablation. *Changed after the sampler study, for the owner to confirm:* they are now drawn only when the roadmap has no route without them (see "D3's sampler study").
 
 Cells live in joint space, not in the workspace. Geraerts and Overmars split the 3D workspace because their free-flying bodies have their position in it. For an arm, a workspace cell is only reachable through inverse kinematics, and spreading the hand's position does not spread the roadmap.
 
@@ -277,6 +277,22 @@ Freeing unknown space for the fingers alone had no collisions here, but 6 scenes
 - The hand touched the target before closing in 24 of 74 executed trials. Those grasps failed 8 times in 24, against 7 in 50 without an early touch, so the approach's accuracy is the next thing to improve in grasping.
 - The 2 open-scene trials without a grasp were not blocked by unknown space; the oracle found plans for both, so padding or noisy occupied voxels blocked them.
 
+## A second view
+
+D2 says another view should recover what one camera cannot see, so the evaluation has an optional `two-views` variant (commit 4c0d667, measured at db0a43c): a second fixed camera on a post at the robot's right, 1.1 m to the side, looking across the table. It has its own calibration error and frames, all frames go into one map, and the out-of-view rule frees only space neither camera can see. The default stays one camera (D4). `results/eval-twoview.jsonl`, against the second evaluation's one-camera runs on the same seeds:
+
+| Scenes | One camera | Two cameras | Collisions |
+|---|---|---|---|
+| beside (50) | 21 (42%) | 31 (62%) | 0 and 0 |
+| hidden (20) | 13 (65%) | 10 (50%) | 0 and 0 |
+| open (20) | 15 (75%) | 17 (85%) | 0 and 0 |
+
+**Beside a hidden object, the second view does what D2 expects.** 15 scenes gained a success (7 of them where one camera found no grasp) and 5 lost one. It beats treating unknown space as free, 62% against 60%, without that policy's 7 collisions.
+
+**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 lost every grasp although freeing unknown space would not have helped, so surfaces the second camera added block them. The likely cause, not yet confirmed, is calibration: each camera carries its own error, so the two views of one surface can sit about a centimeter apart and thicken it. If so, registering the second cloud to the first, as multi-camera cells do, would remove it.
+
+**The target's shadow with two cameras.** The first version freed, for the fingers, the space behind the target as seen from either camera. A voxel behind the target for one camera but in view of the other, and not behind the target from there, is hidden from that camera by something else, possibly the neighbor it belongs to. The shadow now keeps only what the target hides from every camera that could see it. That cost 3 beside successes (34 of 50 before, `results/twoview-union/`), with no collision in either version.
+
 ## D1's threshold sweep and D2 without its rules
 
 `results/eval-fifth.jsonl`, at commit 1be155b, 20 seeds of each scene type, compared seed by seed with the default (threshold 0.5) runs of the second evaluation.
@@ -309,7 +325,7 @@ Every query was solved, by every sampler.
 
 **With detours, the samplers still tie** (`results/samplers-post.jsonl`, 50 seeds). The straight edge solved 49% of the post scene's queries, so the roadmap carried the other half. Every query was solved by every sampler. Against uniform's median of 7,447 checks, Halton's median difference is -996 to +372 and its spread ratio 0.42 to 1.29, and cell-based sampling is again worse (+2,044 to +3,647). The detours are short: uniform's queries alone take a median of 206 checks without end-biased samples.
 
-**The end-biased samples cost and do not help, even there.** In the post scene they add about 1,000 to 1,300 checks per run and make the query checks' spread 1.7 to 10 times wider, and no query needed them. The data favors drawing them only when a query fails without them, which keeps them for the narrow passages D3 meant them for. That change is being built.
+**The end-biased samples cost and do not help, even there.** In the post scene they add about 1,000 to 1,300 checks per run and make the query checks' spread 1.7 to 10 times wider, and no query needed them. The data favors drawing them only when a query fails without them, which keeps them for the narrow passages D3 meant them for. The planner now does that (commit 312dcb9): it searches the roadmap with only start and goal added, and draws the end-biased samples and searches again only if no route exists, reusing every check from the first pass. On 25 post and 23 open seeds the fallback never ran and the cost per run fell to the share-0.0 figures (a median of 202 query checks in the post scene, against about 1,250 before). A synthetic test with a slot near the goal shows it still finds the narrow passage. This changes D3's text and awaits the owner's review.
 
 ## How these were checked
 
