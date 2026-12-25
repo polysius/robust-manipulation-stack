@@ -1,0 +1,186 @@
+"""Run a planned joint path on the simulated Panda and report what it touched.
+
+The objects are held by friction. The weld attach mode is for planner-only runs:
+it makes every lift succeed, which would hide grasp quality, so it is off by default.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+import mujoco
+import numpy as np
+
+from robust_manipulation.sim.scene import (
+    FINGER_BODY_NAMES,
+    FINGER_JOINT_NAMES,
+    GRASP_WELD_NAME,
+    Scene,
+)
+
+GRIPPER_OPEN = 255.0
+GRIPPER_CLOSED = 0.0
+
+_GOAL_TOLERANCE = 0.01  # radians
+_SETTLE_LIMIT = 1.0  # seconds to wait at the end of a path for the servos to arrive
+_GRIPPER_RAMP = 0.5  # seconds; closing gently avoids batting the object away
+_GRIPPER_HOLD = 0.5  # seconds for the grip force to build up
+
+
+@dataclass(frozen=True)
+class Contact:
+    """A robot body touching something that is not part of the robot."""
+
+    robot_body: str
+    other_body: str  # "world" is the table
+    other_body_id: int
+    time: float  # simulation time of the first touch during this motion
+
+
+@dataclass
+class ExecutionResult:
+    collided: bool  # touched anything other than the target, the table included
+    touched_target: bool
+    contacts: list[Contact] = field(default_factory=list)  # one per body pair
+    reached: bool = True  # the arm ended within tolerance of the commanded joints
+    final_arm_qpos: np.ndarray = None  # (7,)
+    finger_opening: float = 0.0  # distance between the fingers, meters
+    duration: float = 0.0  # simulated seconds
+
+
+class Executor:
+    def __init__(self, scene: Scene, max_joint_speed: float = 0.8, weld_attach: bool = False):
+        self.scene = scene
+        self.max_joint_speed = max_joint_speed  # radians per second
+        self.weld_attach = weld_attach
+        model = scene.model
+        self._arm_actuators = [model.actuator(f"actuator{i}").id for i in range(1, 8)]
+        self._gripper_actuator = model.actuator("actuator8").id
+        self._finger_body_ids = [model.body(n).id for n in FINGER_BODY_NAMES]
+        self._weld_id = model.equality(GRASP_WELD_NAME).id
+        # A position servo lags a moving reference by kd / kp seconds; feeding the velocity
+        # forward keeps the arm on the path the planner checked.
+        gain = model.actuator_gainprm[self._arm_actuators, 0]
+        damping = -model.actuator_biasprm[self._arm_actuators, 2]
+        self._servo_lag = damping / gain
+        mujoco.mj_forward(model, scene.data)
+        self._rest_heights = scene.data.xipos[:, 2].copy()
+
+    def follow(self, path: np.ndarray) -> ExecutionResult:
+        """Move through the (K, 7) joint waypoints at a bounded joint speed.
+
+        Motion starts from the current command, so a path that does not begin
+        there is joined by a straight joint-space segment.
+        """
+        data, dt = self.scene.data, self.scene.model.opt.timestep
+        start_time = data.time
+        contacts: dict[tuple[int, int], Contact] = {}
+        command = data.ctrl[self._arm_actuators].copy()
+        for waypoint in np.atleast_2d(np.asarray(path, dtype=float)):
+            delta = waypoint - command
+            steps = max(int(np.ceil(np.abs(delta).max() / self.max_joint_speed / dt)), 1)
+            velocity = delta / (steps * dt)
+            for i in range(1, steps + 1):
+                reference = command + delta * i / steps
+                data.ctrl[self._arm_actuators] = reference + self._servo_lag * velocity
+                self._step(contacts)
+            command = waypoint
+
+        data.ctrl[self._arm_actuators] = command
+        for _ in range(int(_SETTLE_LIMIT / dt)):
+            if self._arm_error(command) < _GOAL_TOLERANCE:
+                break
+            self._step(contacts)
+        return self._result(contacts, start_time, self._arm_error(command) < _GOAL_TOLERANCE)
+
+    def open_gripper(self) -> ExecutionResult:
+        self.scene.data.eq_active[self._weld_id] = 0
+        return self._move_gripper(GRIPPER_OPEN)
+
+    def close_gripper(self) -> ExecutionResult:
+        result = self._move_gripper(GRIPPER_CLOSED)
+        if self.weld_attach and self._fingers_on(self.scene.target_body_id):
+            self._attach_target()
+        return result
+
+    def grasp_succeeded(self, target_body_id: int, min_lift: float) -> bool:
+        """The target rose by at least `min_lift` and both fingers are touching it."""
+        mujoco.mj_forward(self.scene.model, self.scene.data)
+        lift = self.scene.data.xipos[target_body_id, 2] - self._rest_heights[target_body_id]
+        return bool(lift >= min_lift) and len(self._fingers_on(target_body_id)) == 2
+
+    def _move_gripper(self, command: float) -> ExecutionResult:
+        data, dt = self.scene.data, self.scene.model.opt.timestep
+        start_time = data.time
+        contacts: dict[tuple[int, int], Contact] = {}
+        start = data.ctrl[self._gripper_actuator]
+        ramp_steps = int(_GRIPPER_RAMP / dt)
+        for i in range(1, ramp_steps + int(_GRIPPER_HOLD / dt) + 1):
+            data.ctrl[self._gripper_actuator] = start + (command - start) * min(i / ramp_steps, 1.0)
+            self._step(contacts)
+        return self._result(contacts, start_time, reached=True)
+
+    def _step(self, contacts: dict[tuple[int, int], Contact]) -> None:
+        mujoco.mj_step(self.scene.model, self.scene.data)
+        self._record_contacts(contacts)
+
+    def _touching_pairs(self) -> Iterable[tuple[int, int]]:
+        """(robot body, other body) for every current contact between the two."""
+        model, robot = self.scene.model, self.scene.robot_body_ids
+        for contact in self.scene.data.contact:
+            if contact.dist > 0:
+                continue
+            first, second = (int(model.geom_bodyid[g]) for g in contact.geom)
+            if (first in robot) != (second in robot):
+                yield (first, second) if first in robot else (second, first)
+
+    def _record_contacts(self, contacts: dict[tuple[int, int], Contact]) -> None:
+        model = self.scene.model
+        for pair in self._touching_pairs():
+            if pair not in contacts:
+                contacts[pair] = Contact(
+                    robot_body=model.body(pair[0]).name,
+                    other_body=model.body(pair[1]).name,
+                    other_body_id=pair[1],
+                    time=float(self.scene.data.time),
+                )
+
+    def _fingers_on(self, body_id: int) -> set[int]:
+        return {
+            robot
+            for robot, other in self._touching_pairs()
+            if other == body_id and robot in self._finger_body_ids
+        }
+
+    def _attach_target(self) -> None:
+        """Weld the target to the hand at their current relative pose."""
+        model, data = self.scene.model, self.scene.data
+        hand, target = model.body("hand").id, self.scene.target_body_id
+        hand_inverse, rel_position, rel_quat = np.zeros(4), np.zeros(3), np.zeros(4)
+        mujoco.mju_negQuat(hand_inverse, data.xquat[hand])
+        mujoco.mju_rotVecQuat(rel_position, data.xpos[target] - data.xpos[hand], hand_inverse)
+        mujoco.mju_mulQuat(rel_quat, hand_inverse, data.xquat[target])
+        # Weld layout: anchor on body2 (3), pose of body2 in body1 (3 + 4), torque scale.
+        weld = np.concatenate([np.zeros(3), rel_position, rel_quat, [1.0]])
+        model.eq_data[self._weld_id, : len(weld)] = weld
+        data.eq_active[self._weld_id] = 1
+
+    def _arm_error(self, command: np.ndarray) -> float:
+        return float(np.abs(self.scene.arm_qpos - command).max())
+
+    def _result(
+        self, contacts: dict[tuple[int, int], Contact], start_time: float, reached: bool
+    ) -> ExecutionResult:
+        target = self.scene.target_body_id
+        found = sorted(contacts.values(), key=lambda c: c.time)
+        fingers = [self.scene.model.joint(n).qposadr[0] for n in FINGER_JOINT_NAMES]
+        return ExecutionResult(
+            collided=any(c.other_body_id != target for c in found),
+            touched_target=any(c.other_body_id == target for c in found),
+            contacts=found,
+            reached=reached,
+            final_arm_qpos=self.scene.arm_qpos,
+            finger_opening=float(self.scene.data.qpos[fingers].sum()),
+            duration=float(self.scene.data.time - start_time),
+        )

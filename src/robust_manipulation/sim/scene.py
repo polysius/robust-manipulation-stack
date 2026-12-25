@@ -1,0 +1,466 @@
+"""Tabletop scenes in MuJoCo: the Panda, a table, a fixed depth camera and objects (D4).
+
+Every object and the table collide through geoms in COLLISION_GROUP, the group
+panda.xml uses for its own collision geoms. The camera renders only that group,
+so sensing, ground truth and physics all see the same geometry.
+
+An object's `xy` is the center of its footprint's bounding box, not the origin of
+its mesh: YCB mesh origins sit up to 12 cm off center.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import mujoco
+import numpy as np
+import trimesh
+
+from robust_manipulation import assets
+from robust_manipulation.config import CameraConfig, StackConfig
+from robust_manipulation.sim import hulls
+
+COLLISION_GROUP = 3  # panda.xml's "collision" default class
+VISUAL_GROUP = 2
+SITE_GROUP = 4  # hidden from every render
+
+ARM_JOINT_NAMES = tuple(f"joint{i}" for i in range(1, 8))
+FINGER_JOINT_NAMES = ("finger_joint1", "finger_joint2")
+FINGER_BODY_NAMES = ("left_finger", "right_finger")
+TCP_SITE_NAME = "tcp"
+TCP_OFFSET = (0.0, 0.0, 0.1034)  # in the hand frame: midway between the fingertip pads
+GRASP_WELD_NAME = "grasp_weld"
+
+# Published YCB object masses in kg.
+YCB_MASSES = {
+    "003_cracker_box": 0.411,
+    "004_sugar_box": 0.514,
+    "005_tomato_soup_can": 0.349,
+    "006_mustard_bottle": 0.603,
+    "010_potted_meat_can": 0.370,
+    "021_bleach_cleanser": 1.131,
+    "025_mug": 0.118,
+    "061_foam_brick": 0.028,
+}
+PRIMITIVE_DENSITY = 300.0  # kg/m^3, light packaging
+
+# Objects with a horizontal width under the hand's 8 cm stroke that are short enough to
+# grasp from above. The mug is left out: only its rim or handle fits between the fingers.
+TARGET_CANDIDATES = (
+    "004_sugar_box",
+    "005_tomato_soup_can",
+    "006_mustard_bottle",
+    "010_potted_meat_can",
+    "061_foam_brick",
+)
+OCCLUDER_CANDIDATES = ("003_cracker_box", "021_bleach_cleanser")
+HIDDEN_CANDIDATES = ("005_tomato_soup_can", "010_potted_meat_can", "061_foam_brick")
+
+_SETTLE_SECONDS = 0.6
+_DROP_HEIGHT = 0.0005  # objects start just above the table, so settling never starts in penetration
+# Menagerie's finger actuator squeezes a 4 cm object with about 1 N per finger, so the sugar box
+# (514 g) slips out of a friction grasp. Scaled up, the force stays below the real hand's 70 N.
+_GRIP_STRENGTH_SCALE = 10.0
+_FINGER_FRICTION = (1.5, 0.02, 0.0001)
+_OBJECT_FRICTION = (1.0, 0.02, 0.0001)
+
+
+@dataclass
+class ObjectPlacement:
+    """One object standing on the table."""
+
+    name: str  # a YCB name for kind "ycb", otherwise any unique name
+    kind: str  # "ycb", "box" or "cylinder"
+    xy: tuple[float, float]  # footprint center on the table
+    yaw: float = 0.0
+    # box: full extents (x, y, z). cylinder: (radius, height). ycb: unused.
+    size: tuple[float, ...] | None = None
+
+
+@dataclass
+class SceneSpec:
+    placements: list[ObjectPlacement]
+    target: str  # name of the object to grasp
+
+
+@dataclass
+class Scene:
+    """A compiled scene, settled and ready to sense and act in."""
+
+    model: mujoco.MjModel
+    data: mujoco.MjData
+    spec: SceneSpec
+    config: StackConfig
+    body_ids: dict[str, int]  # object name -> body id
+    target_body_id: int
+    robot_body_ids: frozenset[int]
+    camera_id: int
+    # State after settling, so a trial can return to it.
+    initial_qpos: np.ndarray = field(repr=False, default=None)
+    initial_ctrl: np.ndarray = field(repr=False, default=None)
+
+    @property
+    def arm_qpos_addresses(self) -> np.ndarray:
+        return np.array([self.model.joint(n).qposadr[0] for n in ARM_JOINT_NAMES])
+
+    @property
+    def arm_qpos(self) -> np.ndarray:
+        return self.data.qpos[self.arm_qpos_addresses].copy()
+
+    def reset(self) -> None:
+        """Put the robot and every object back to the settled start state."""
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.qpos[:] = self.initial_qpos
+        self.data.ctrl[:] = self.initial_ctrl
+        mujoco.mj_forward(self.model, self.data)
+
+
+def camera_pose(camera: CameraConfig) -> tuple[np.ndarray, np.ndarray]:
+    """Position and world-from-camera rotation; the camera looks along its -z, image up is +y."""
+    position = np.array(camera.position, dtype=float)
+    back = position - np.array(camera.target, dtype=float)
+    back /= np.linalg.norm(back)
+    right = np.cross([0.0, 0.0, 1.0], back)
+    right /= np.linalg.norm(right)
+    up = np.cross(back, right)
+    return position, np.column_stack([right, up, back])
+
+
+def _yaw_rotation(yaw: float) -> np.ndarray:
+    c, s = np.cos(yaw), np.sin(yaw)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+@lru_cache(maxsize=None)
+def _hull_mesh(path: str) -> tuple[np.ndarray, float]:
+    """Hull vertices and hull volume of a mesh file, loaded once per process."""
+    hull = trimesh.load(path, force="mesh").convex_hull
+    return np.array(hull.vertices), float(hull.volume)
+
+
+def _collision_mesh_paths(name: str) -> list[str]:
+    parts = assets.ycb_convex_parts(name)
+    return [str(p) for p in parts] if parts else [str(assets.ycb_mesh(name))]
+
+
+def _local_vertices(placement: ObjectPlacement) -> np.ndarray:
+    """Points spanning the object's collision geometry in its body frame."""
+    if placement.kind == "ycb":
+        return np.vstack([_hull_mesh(p)[0] for p in _collision_mesh_paths(placement.name)])
+    if placement.kind == "box":
+        half = np.array(placement.size) / 2
+        return np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]) * half
+    if placement.kind == "cylinder":
+        radius, height = placement.size
+        angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+        ring = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+        return np.vstack(
+            [np.column_stack([ring, np.full(len(ring), z)]) for z in (-height / 2, height / 2)]
+        )
+    raise ValueError(f"unknown object kind: {placement.kind}")
+
+
+def _body_pose(placement: ObjectPlacement) -> tuple[np.ndarray, np.ndarray]:
+    """Body position and rotation that stand the object on the table at its footprint center."""
+    rotation = _yaw_rotation(placement.yaw)
+    rotated = _local_vertices(placement) @ rotation.T
+    low, high = rotated.min(axis=0), rotated.max(axis=0)
+    center = (low + high) / 2
+    position = np.array(
+        [placement.xy[0] - center[0], placement.xy[1] - center[1], -low[2] + _DROP_HEIGHT]
+    )
+    return position, rotation
+
+
+def world_vertices(placement: ObjectPlacement) -> np.ndarray:
+    """Vertices of the object as placed, before physics settles it."""
+    position, rotation = _body_pose(placement)
+    return _local_vertices(placement) @ rotation.T + position
+
+
+def _add_table(spec: mujoco.MjSpec, config: StackConfig) -> None:
+    spec.worldbody.add_geom(
+        name="table",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=config.workspace.table_center,
+        size=config.workspace.table_half_size,
+        group=COLLISION_GROUP,
+        friction=_OBJECT_FRICTION,
+        rgba=(0.6, 0.5, 0.4, 1.0),
+    )
+    spec.worldbody.add_light(pos=(0.5, 0.0, 2.0), dir=(0.0, 0.0, -1.0))
+
+
+def _add_camera(spec: mujoco.MjSpec, camera: CameraConfig) -> None:
+    position, rotation = camera_pose(camera)
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, rotation.flatten())
+    spec.worldbody.add_camera(name="depth", pos=position, quat=quat, fovy=camera.fovy_degrees)
+    spec.visual.global_.offwidth = max(camera.width, spec.visual.global_.offwidth)
+    spec.visual.global_.offheight = max(camera.height, spec.visual.global_.offheight)
+    # Clip planes are multiples of the model extent; fix it so they do not move with the objects.
+    spec.stat.extent = 2.0
+    spec.visual.map.znear = 0.02
+    spec.visual.map.zfar = 10.0
+
+
+def _prepare_robot(spec: mujoco.MjSpec) -> None:
+    spec.body("hand").add_site(name=TCP_SITE_NAME, pos=TCP_OFFSET, group=SITE_GROUP)
+    for body in spec.bodies:
+        if body.name != "world":
+            # The real Panda compensates gravity; without this the position servos sag.
+            body.gravcomp = 1.0
+    for name in FINGER_BODY_NAMES:
+        for geom in spec.body(name).geoms:
+            geom.condim = 4
+            geom.friction = _FINGER_FRICTION
+    gripper = spec.actuator("actuator8")
+    gripper.gainprm[0] *= _GRIP_STRENGTH_SCALE
+    gripper.biasprm[1] *= _GRIP_STRENGTH_SCALE
+    gripper.biasprm[2] *= _GRIP_STRENGTH_SCALE
+
+
+def _add_object(spec: mujoco.MjSpec, placement: ObjectPlacement) -> None:
+    position, rotation = _body_pose(placement)
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, rotation.flatten())
+    body = spec.worldbody.add_body(name=placement.name, pos=position, quat=quat)
+    body.add_freejoint()
+    collision = dict(group=COLLISION_GROUP, condim=4, friction=_OBJECT_FRICTION)
+    if placement.kind == "ycb":
+        _add_ycb_geoms(spec, body, placement.name, collision)
+    elif placement.kind == "box":
+        half = np.array(placement.size) / 2
+        mass = PRIMITIVE_DENSITY * float(np.prod(placement.size))
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=half, mass=mass, **collision)
+    else:
+        radius, height = placement.size
+        mass = PRIMITIVE_DENSITY * np.pi * radius**2 * height
+        size = (radius, height / 2, 0.0)
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=size, mass=mass, **collision)
+
+
+def _add_ycb_geoms(spec, body, name: str, collision: dict) -> None:
+    visual_mesh = f"{name}_visual"
+    spec.add_mesh(name=visual_mesh, file=str(assets.ycb_mesh(name)))
+    body.add_geom(
+        type=mujoco.mjtGeom.mjGEOM_MESH,
+        meshname=visual_mesh,
+        group=VISUAL_GROUP,
+        contype=0,
+        conaffinity=0,
+        mass=0.0,
+    )
+    paths = _collision_mesh_paths(name)
+    volumes = np.array([_hull_mesh(p)[1] for p in paths])
+    masses = YCB_MASSES[name] * volumes / volumes.sum()
+    for index, (path, mass) in enumerate(zip(paths, masses)):
+        mesh_name = f"{name}_collision_{index}"
+        spec.add_mesh(name=mesh_name, file=path)
+        body.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=mesh_name, mass=mass, **collision)
+
+
+def _add_grasp_weld(spec: mujoco.MjSpec, target: str) -> None:
+    """An inactive weld the executor may switch on in planner-only runs."""
+    spec.add_equality(
+        name=GRASP_WELD_NAME,
+        type=mujoco.mjtEq.mjEQ_WELD,
+        objtype=mujoco.mjtObj.mjOBJ_BODY,
+        name1="hand",
+        name2=target,
+        active=False,
+    )
+
+
+def _robot_body_ids(model: mujoco.MjModel) -> frozenset[int]:
+    root = model.body("link0").id
+    return frozenset(i for i in range(model.nbody) if model.body_rootid[i] == model.body_rootid[root])
+
+
+def _settle(model: mujoco.MjModel, data: mujoco.MjData) -> None:
+    for _ in range(int(_SETTLE_SECONDS / model.opt.timestep)):
+        mujoco.mj_step(model, data)
+    data.qvel[:] = 0.0
+    data.qacc_warmstart[:] = 0.0
+    data.time = 0.0
+    mujoco.mj_forward(model, data)
+
+
+def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
+    """Compile the scene, reset the arm to its home pose and let the objects settle."""
+    names = [p.name for p in spec.placements]
+    if len(set(names)) != len(names):
+        raise ValueError(f"object names must be unique: {names}")
+    if spec.target not in names:
+        raise ValueError(f"target {spec.target} is not in the scene")
+
+    mjspec = mujoco.MjSpec.from_file(str(assets.panda_xml()))
+    mjspec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    mjspec.option.impratio = 10.0
+    _prepare_robot(mjspec)
+    _add_table(mjspec, config)
+    _add_camera(mjspec, config.camera)
+    for placement in spec.placements:
+        _add_object(mjspec, placement)
+    _add_grasp_weld(mjspec, spec.target)
+    model = mjspec.compile()
+    data = mujoco.MjData(model)
+
+    mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    # The home keyframe predates the objects, so their poses come from the placements.
+    for placement in spec.placements:
+        address = model.body(placement.name).jntadr[0]
+        start = model.jnt_qposadr[address]
+        position, rotation = _body_pose(placement)
+        quat = np.zeros(4)
+        mujoco.mju_mat2Quat(quat, rotation.flatten())
+        data.qpos[start : start + 7] = np.concatenate([position, quat])
+    _settle(model, data)
+
+    body_ids = {name: model.body(name).id for name in names}
+    return Scene(
+        model=model,
+        data=data,
+        spec=spec,
+        config=config,
+        body_ids=body_ids,
+        target_body_id=body_ids[spec.target],
+        robot_body_ids=_robot_body_ids(model),
+        camera_id=model.camera("depth").id,
+        initial_qpos=data.qpos.copy(),
+        initial_ctrl=data.ctrl.copy(),
+    )
+
+
+# Random scenes
+
+_REACH_X = (0.35, 0.72)
+_REACH_Y = (-0.32, 0.32)
+_GAP = 0.02  # free space between footprints
+_MIN_VISIBLE_SHARE = 0.5  # of the target's surface points
+_MAX_ATTEMPTS = 200
+
+
+def footprint_radius(placement: ObjectPlacement) -> float:
+    vertices = world_vertices(placement)
+    return float(np.linalg.norm(vertices[:, :2] - placement.xy, axis=1).max())
+
+
+def visible_share(
+    placement: ObjectPlacement, others: list[ObjectPlacement], camera: CameraConfig
+) -> float:
+    """Share of the object's vertices with a clear line to the camera past the other objects."""
+    vertices = world_vertices(placement)[::4]
+    blocked = np.zeros(len(vertices), dtype=bool)
+    origin = np.array(camera.position, dtype=float)
+    for other in others:
+        planes = hulls.halfspaces(world_vertices(other))
+        blocked |= hulls.segments_blocked(origin, vertices, planes)
+    return float(1.0 - blocked.mean())
+
+
+def _overlaps(candidate: ObjectPlacement, placed: list[ObjectPlacement]) -> bool:
+    radius = footprint_radius(candidate)
+    return any(
+        np.linalg.norm(np.subtract(candidate.xy, other.xy))
+        < radius + footprint_radius(other) + _GAP
+        for other in placed
+    )
+
+
+def _random_xy(rng: np.random.Generator) -> tuple[float, float]:
+    return (float(rng.uniform(*_REACH_X)), float(rng.uniform(*_REACH_Y)))
+
+
+def _random_primitive(rng: np.random.Generator, index: int) -> ObjectPlacement:
+    if rng.random() < 0.5:
+        size = (rng.uniform(0.04, 0.08), rng.uniform(0.04, 0.10), rng.uniform(0.05, 0.20))
+        kind = "box"
+    else:
+        size = (rng.uniform(0.02, 0.04), rng.uniform(0.05, 0.20))
+        kind = "cylinder"
+    return ObjectPlacement(
+        name=f"{kind}_{index}",
+        kind=kind,
+        xy=(0.0, 0.0),
+        yaw=float(rng.uniform(-np.pi, np.pi)),
+        size=tuple(float(s) for s in size),
+    )
+
+
+def _hidden_pair(
+    rng: np.random.Generator, camera: CameraConfig
+) -> tuple[ObjectPlacement, ObjectPlacement]:
+    """An occluder and a smaller object fully behind it as seen from the camera (D2)."""
+    for _ in range(_MAX_ATTEMPTS):
+        hidden = ObjectPlacement(
+            name=str(rng.choice(HIDDEN_CANDIDATES)),
+            kind="ycb",
+            xy=(float(rng.uniform(0.38, 0.50)), float(rng.uniform(-0.22, 0.22))),
+            yaw=float(rng.uniform(-np.pi, np.pi)),
+        )
+        # Put the occluder on the ground line from the hidden object toward the camera.
+        occluder_x = hidden.xy[0] + float(rng.uniform(0.14, 0.19))
+        toward_camera = np.subtract(camera.position[:2], hidden.xy)
+        fraction = (occluder_x - hidden.xy[0]) / toward_camera[0]
+        occluder_y = hidden.xy[1] + fraction * toward_camera[1]
+        occluder = ObjectPlacement(
+            name=str(rng.choice(OCCLUDER_CANDIDATES)),
+            kind="ycb",
+            xy=(occluder_x, float(occluder_y)),
+            yaw=float(rng.uniform(-0.2, 0.2)),  # broad side toward the camera
+        )
+        if not _overlaps(hidden, [occluder]) and visible_share(hidden, [occluder], camera) == 0.0:
+            return occluder, hidden
+    raise RuntimeError("could not place a hidden object; check the camera pose")
+
+
+def _try_sample(
+    rng: np.random.Generator, camera: CameraConfig, hidden_obstacle: bool
+) -> SceneSpec | None:
+    placed = list(_hidden_pair(rng, camera)) if hidden_obstacle else []
+    total = int(rng.integers(3, 7))
+
+    def place(candidate: ObjectPlacement) -> bool:
+        for _ in range(_MAX_ATTEMPTS):
+            candidate.xy = _random_xy(rng)
+            if not _overlaps(candidate, placed):
+                placed.append(candidate)
+                return True
+        return False
+
+    # The target goes in first among the free objects, while there is room for it.
+    used = {p.name for p in placed}
+    target_name = str(rng.choice([n for n in TARGET_CANDIDATES if n not in used]))
+    target = ObjectPlacement(target_name, "ycb", (0.0, 0.0), float(rng.uniform(-np.pi, np.pi)))
+    if not place(target):
+        return None
+
+    used.add(target_name)
+    others = [n for n in assets.YCB_OBJECTS if n not in used]
+    extra = max(total - len(placed), 0)
+    for name in rng.choice(others, size=min(extra, len(others)), replace=False):
+        place(ObjectPlacement(str(name), "ycb", (0.0, 0.0), float(rng.uniform(-np.pi, np.pi))))
+    for index in range(int(rng.integers(0, 3))):
+        place(_random_primitive(rng, index))
+
+    obstacles = [p for p in placed if p is not target]
+    if visible_share(target, obstacles, camera) < _MIN_VISIBLE_SHARE:
+        return None
+    return SceneSpec(placements=placed, target=target_name)
+
+
+def sample_scene_spec(
+    rng: np.random.Generator, config: StackConfig, hidden_obstacle: bool = True
+) -> SceneSpec:
+    """A random reachable tabletop scene with a visible, graspable target.
+
+    Holds 3 to 6 YCB objects plus up to two primitives. With `hidden_obstacle`,
+    the first two placements are an occluder and an object it hides from the camera.
+    """
+    for _ in range(_MAX_ATTEMPTS):
+        spec = _try_sample(rng, config.camera, hidden_obstacle)
+        if spec is not None:
+            return spec
+    raise RuntimeError("could not sample a scene")
