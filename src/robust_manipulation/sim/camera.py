@@ -8,7 +8,7 @@ x = (u - cx) / fx * d, y = -(v - cy) / fy * d, z = -d (OpenGL, looking along -z)
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import mujoco
@@ -187,8 +187,12 @@ class DepthCamera:
         rng: np.random.Generator,
         extrinsic_error: ExtrinsicError | None = None,
         excluded_body_ids: Iterable[int] = (),
+        robot_filter: Callable[[np.ndarray], np.ndarray] | None = None,
     ) -> SensorFrame:
         """One noisy frame. Points of the robot and of `excluded_body_ids` are dropped (D2).
+
+        The robot is found by the segmentation image, or with `robot_filter`, which
+        takes world points (N, 3) and returns the mask of those on the robot.
 
         The frame reports the believed camera pose, as a real system would, so the
         calibration error shows up in the points and in the map.
@@ -207,8 +211,13 @@ class DepthCamera:
             # A filtered pixel carries no trusted depth, so like dropout it clears nothing.
             depth = np.where(flying_pixel_mask(depth, self.config.flying_pixel_jump), 0.0, depth)
 
-        removed = list(self.scene.robot_body_ids) + [int(i) for i in excluded_body_ids]
-        on_removed_body = np.isin(body_ids, removed)
+        on_removed_body = np.isin(body_ids, [int(i) for i in excluded_body_ids])
+        if robot_filter is None:
+            on_removed_body |= np.isin(body_ids, list(self.scene.robot_body_ids))
+        else:
+            valid = depth > 0
+            seen = back_project(depth, self.intrinsics, position, rotation, valid)
+            on_removed_body[valid] |= robot_filter(seen)
         keep = (depth > 0) & ~on_removed_body
 
         # Rays that clear space without a hit: up to the robot or a held object,

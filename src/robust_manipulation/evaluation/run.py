@@ -77,7 +77,7 @@ SECOND_VIEW = ((0.55, -1.10, 0.80), (0.50, 0.0, 0.0))
 
 # Named changes to the default configuration: D2's policy, D1's threshold sweep,
 # D3's samplers, the second view D2 asks for, camera self-calibration, the grasp
-# module's baselines and regrasping.
+# module's baselines, regrasping and the robot filter from the joint state.
 VARIANTS = {
     "default": lambda config: config,
     "unknown-free": _with_map(unknown_policy="free"),
@@ -102,6 +102,21 @@ VARIANTS = {
     "self-calibrated-model-mismatch": _with_imperfections(MODEL_MISMATCH, self_calibrate=True),
     "self-calibrated-table-error": _with_imperfections(TABLE_ERROR, self_calibrate=True),
     "self-calibrated-depth-bias": _with_imperfections(DEPTH_BIAS, self_calibrate=True),
+    # D2's robot filter from the joint state, in place of the segmentation image.
+    "joint-state-filter": _with_camera(joint_state_filter=True),
+    "joint-state-filter-realistic": lambda config: _with_camera(joint_state_filter=True)(
+        _with_imperfections(REALISTIC, self_calibrate=False)(config)
+    ),
+}
+
+# Self-calibration weighed against the expected calibration error, without and
+# with the imperfections.
+_robust_calibration = _with_camera(self_calibrate=True, self_calibration_prior=True)
+VARIANTS |= {
+    "self-calibrated-robust": _robust_calibration,
+    "self-calibrated-robust-realistic": lambda config: _robust_calibration(
+        _with_imperfections(REALISTIC, self_calibrate=True)(config)
+    ),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

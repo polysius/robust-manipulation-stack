@@ -7,6 +7,14 @@ without ground truth: its table top is flat at a known height, and its robot has
 a known shape (the URDF) at the joint angles the encoders report. Rigid ICP
 moves the camera so that what it sees of both lies on what is known. The table
 fixes height, roll and pitch; the robot fixes the rest.
+
+Plain ICP trusts the robot model completely. The camera sees only the links by
+the base, which are close to surfaces of revolution about the first joint, so
+yaw barely changes how well they fit, and the table says nothing about it. A
+model that is off by a millimeter or two then turns the camera by a degree,
+which is a centimeter at the objects. With a `CalibrationPrior` the fit is a
+maximum a posteriori one instead: it also weighs how large calibration error is,
+and takes a yaw the cell cannot measure from there.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ import trimesh
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from robust_manipulation.config import WorkspaceConfig
+from robust_manipulation.config import CameraConfig, WorkspaceConfig
 from robust_manipulation.data import SensorFrame
 from robust_manipulation.grasping.cloud import voxel_downsample
 from robust_manipulation.mapping.rigid import moved, normals_toward, point_to_plane_step
@@ -58,6 +66,28 @@ class Surface:
     normals: np.ndarray  # (N, 3)
 
 
+@dataclass(frozen=True)
+class CalibrationPrior:
+    """What the fit assumes before it looks at anything.
+
+    The first two are the calibration error to expect, per axis, with the
+    camera turning about its own center. `surface_sigma` is how far the table
+    and the robot model may be from the real ones.
+    """
+
+    position_sigma: float  # meters
+    rotation_sigma_degrees: float
+    surface_sigma: float  # meters
+
+    @classmethod
+    def from_config(cls, camera: CameraConfig) -> CalibrationPrior:
+        return cls(
+            camera.extrinsic_position_sigma,
+            camera.extrinsic_rotation_sigma_degrees,
+            camera.self_calibration_surface_sigma,
+        )
+
+
 def calibrate_frames(
     frames: list[SensorFrame], scene: Scene, workspace: WorkspaceConfig
 ) -> list[SensorFrame]:
@@ -66,11 +96,14 @@ def calibrate_frames(
     robot = robot_surface(
         scene.model, scene.robot_body_ids, frames[0].arm_qpos, finger_qpos, scene.imperfections
     )
+    camera = scene.config.camera
+    prior = CalibrationPrior.from_config(camera) if camera.self_calibration_prior else None
     rotation, translation = solve_correction(
         table_points(frames, workspace),
         robot_points(frames, scene.robot_body_ids),
         robot,
         frames[0].camera_position,
+        prior,
     )
     return [moved(frame, rotation, translation) for frame in frames]
 
@@ -119,6 +152,27 @@ def robot_surface(
     For evaluation, `imperfections` can make this model differ from the robot
     that is rendered.
     """
+    hull_meshes = posed_robot_hulls(model, robot_body_ids, arm_qpos, finger_qpos, imperfections)
+
+    rng = np.random.default_rng(_SAMPLING_SEED)
+    points, normals = [], []
+    for index, mesh in enumerate(hull_meshes):
+        count = max(int(mesh.area * _SURFACE_SAMPLES_PER_M2), 1)
+        samples, faces = trimesh.sample.sample_surface(mesh, count, seed=rng)
+        exposed = ~within_hulls(samples, hull_meshes[:index] + hull_meshes[index + 1 :])
+        points.append(samples[exposed])
+        normals.append(mesh.face_normals[faces[exposed]])
+    return Surface(np.vstack(points), np.vstack(normals))
+
+
+def posed_robot_hulls(
+    model: mujoco.MjModel,
+    robot_body_ids: Iterable[int],
+    arm_qpos: np.ndarray,
+    finger_qpos: np.ndarray,
+    imperfections: Imperfections = Imperfections(),
+) -> list[trimesh.Trimesh]:
+    """The hull of every robot collision geom, placed by forward kinematics."""
     data = mujoco.MjData(model)
     # The arm's joints come first in the model, then the two fingers.
     robot_qpos = np.concatenate([arm_qpos, finger_qpos])
@@ -126,17 +180,7 @@ def robot_surface(
     mujoco.mj_kinematics(model, data)
 
     geom_ids = robot_hull_geoms(model, frozenset(robot_body_ids))
-    hull_meshes = [_world_hull(model, data, g, imperfections.hull_error(g)) for g in geom_ids]
-
-    rng = np.random.default_rng(_SAMPLING_SEED)
-    points, normals = [], []
-    for index, mesh in enumerate(hull_meshes):
-        count = max(int(mesh.area * _SURFACE_SAMPLES_PER_M2), 1)
-        samples, faces = trimesh.sample.sample_surface(mesh, count, seed=rng)
-        exposed = ~_buried(samples, hull_meshes[:index] + hull_meshes[index + 1 :])
-        points.append(samples[exposed])
-        normals.append(mesh.face_normals[faces[exposed]])
-    return Surface(np.vstack(points), np.vstack(normals))
+    return [_world_hull(model, data, g, imperfections.hull_error(g)) for g in geom_ids]
 
 
 def _world_hull(
@@ -149,25 +193,34 @@ def _world_hull(
     return trimesh.Trimesh(world).convex_hull
 
 
-def _buried(points: np.ndarray, others: list[trimesh.Trimesh]) -> np.ndarray:
-    """Mask of the points inside any of the other hulls."""
-    buried = np.zeros(len(points), dtype=bool)
-    for other in others:
+def within_hulls(
+    points: np.ndarray, meshes: list[trimesh.Trimesh], margin: float = 0.0
+) -> np.ndarray:
+    """Mask of the points inside any of the hulls, each face moved out by `margin` meters."""
+    within = np.zeros(len(points), dtype=bool)
+    for mesh in meshes:
         # Only points in the hull's bounding box can be inside, which skips most pairs.
-        low, high = other.bounds
-        near = np.flatnonzero(np.all((points >= low) & (points <= high), axis=1))
+        low, high = mesh.bounds
+        near = np.flatnonzero(np.all((points >= low - margin) & (points <= high + margin), axis=1))
         if len(near):
-            buried[near] |= hulls.points_inside(points[near], hulls.halfspaces(other.vertices))
-    return buried
+            planes = hulls.halfspaces(mesh.vertices)
+            planes[:, 3] -= margin
+            within[near] |= hulls.points_inside(points[near], planes)
+    return within
 
 
 def solve_correction(
-    table: np.ndarray, robot: np.ndarray, surface: Surface, viewpoint: np.ndarray
+    table: np.ndarray,
+    robot: np.ndarray,
+    surface: Surface,
+    viewpoint: np.ndarray,
+    prior: CalibrationPrior | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The rigid motion (rotation, translation) that lays what was seen onto what is known.
 
     `table` and `robot` are world points by the believed pose, seen from
-    `viewpoint`. Point-to-plane ICP against the plane z = 0 and `surface`.
+    `viewpoint`. Point-to-plane ICP against the plane z = 0 and `surface`, taking
+    both at their word unless there is a `prior`.
     Returns the identity when too little of either is in view or the answer is
     implausible.
     """
@@ -208,9 +261,20 @@ def solve_correction(
             if not matched.any():
                 return identity
 
-            step_rotation, step_translation = point_to_plane_step(
-                placed[matched], matches[matched], normals[matched]
-            )
+            if prior is None:
+                step_rotation, step_translation = point_to_plane_step(
+                    placed[matched], matches[matched], normals[matched]
+                )
+            else:
+                step_rotation, step_translation = _step_with_prior(
+                    placed,
+                    matches,
+                    normals,
+                    parts=(matched & is_table, matched & ~is_table),
+                    viewpoint=viewpoint,
+                    so_far=(rotation, translation),
+                    prior=prior,
+                )
             rotation = step_rotation @ rotation
             translation = step_rotation @ translation + step_translation
 
@@ -219,6 +283,51 @@ def solve_correction(
     if shift > _MAX_SHIFT or turn > _MAX_TURN_DEGREES:
         return identity
     return rotation, translation
+
+
+def _step_with_prior(
+    points: np.ndarray,
+    matches: np.ndarray,
+    normals: np.ndarray,
+    parts: tuple[np.ndarray, ...],
+    viewpoint: np.ndarray,
+    so_far: tuple[np.ndarray, np.ndarray],
+    prior: CalibrationPrior,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One Gauss-Newton step of the maximum a posteriori fit, as (rotation, translation).
+
+    The unknowns are a turn about the camera center and a shift of it, which is
+    how calibration error is made up. The prior pulls the correction `so_far`
+    back toward zero.
+
+    Each of `parts` (masks: table, robot) counts as one measurement of accuracy
+    `surface_sigma`, its mean over the points. A wrong model puts the same error
+    into thousands of neighboring points, so they are not thousands of
+    independent measurements.
+    """
+    turn_sigma = np.radians(prior.rotation_sigma_degrees)
+    sigmas = np.array([turn_sigma] * 3 + [prior.position_sigma] * 3)
+    precision = np.diag(np.maximum(sigmas, 1e-9) ** -2)  # zero means no correction
+    rotation_so_far, translation_so_far = so_far
+    camera = rotation_so_far @ viewpoint + translation_so_far  # its center, corrected
+    turned = Rotation.from_matrix(rotation_so_far).as_rotvec()
+    correction = np.concatenate([turned, camera - viewpoint])
+
+    information = precision.copy()
+    pull = -precision @ correction
+    surface_sigma = max(prior.surface_sigma, 1e-9)  # zero means exact surfaces: the prior has no say
+    for part in parts:
+        if not part.any():
+            continue
+        jacobian = np.hstack([np.cross(points[part] - camera, normals[part]), normals[part]])
+        residual = np.sum((matches[part] - points[part]) * normals[part], axis=1)
+        weight = 1.0 / (len(residual) * surface_sigma**2)
+        information += weight * jacobian.T @ jacobian
+        pull += weight * jacobian.T @ residual
+
+    step = np.linalg.solve(information, pull)
+    rotation = Rotation.from_rotvec(step[:3]).as_matrix()
+    return rotation, step[3:] + camera - rotation @ camera
 
 
 def _cloud_normals(points: np.ndarray, viewpoint: np.ndarray) -> np.ndarray:

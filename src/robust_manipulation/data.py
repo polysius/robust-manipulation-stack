@@ -44,10 +44,12 @@ class CameraIntrinsics:
 class SensorFrame:
     """One depth image after the robot filter (D2), ready for the map.
 
-    `points` holds only pixels with a valid depth return that do not belong to
-    the robot. `point_body_ids` comes from the simulator's segmentation image and
-    stands in for perfect perception; code that should work on a real robot must
-    not depend on it (use it for ground truth and for the sim-only segmenter).
+    `points` holds only pixels with a valid depth return that the robot filter
+    did not take for the robot's. Filtering from the joint state can leave robot
+    points in and take others out. `point_body_ids` comes from the simulator's
+    segmentation image and stands in for perfect perception; code that should
+    work on a real robot must not depend on it (use it for ground truth and for
+    the sim-only segmenter).
     """
 
     depth: np.ndarray  # (H, W) float32 meters, 0 where the pixel has no return

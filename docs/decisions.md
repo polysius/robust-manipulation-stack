@@ -12,7 +12,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
 - **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
-- **Decide:** whether to turn on camera self-calibration by default. In a perfect simulation it cuts the pose error against the robot about tenfold and, over 230 scenes, half of them held out, gains 30 and loses 12 against the default (p below 0.01), with no collisions. With realistic imperfections the gain disappears, 77 against 78 of 120: a robot model 1 to 2 mm and 1 to 2% off per link leaves about 10 mm of error at the objects, against 13 mm with no correction, while encoder, table and depth errors alone each keep the gain. Leave it off until a correction that tolerates model mismatch is measured, or the real robot's model is checked against its own depth images ("Correcting each camera against the table and the robot").
+- **Decide:** whether to turn on camera self-calibration by default, and with which fit. In a perfect simulation the first fit cuts the pose error against the robot about tenfold and, over 230 scenes, half of them held out, gains 30 and loses 12 against the default (p below 0.01), with no collisions. With realistic imperfections its gain disappears, 77 against 78 of 120: a robot model 1 to 2 mm and 1 to 2% off per link leaves about 10 mm of error at the objects, against 13 mm with no correction. A fit weighted by the calibration error the cell expects cuts that to 1.7 mm, and with all four imperfections from 11.6 mm to 3.3 mm. Over 240 held-out scenes with them it succeeds in 161 against the default's 142 (33 gained, 14 lost, p 0.008) and the first fit's 149 (21 and 9, p 0.04), with no collisions; on one of its two sets alone the gain is 83 against 78 (p 0.41). The evidence favors the weighted fit over the first fit and over none. Before turning it on for a real cell, set its prior from the spread of that cell's calibration and check the robot model against the robot's own depth images ("Correcting each camera against the table and the robot").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -206,7 +206,7 @@ The evaluation adds what the red team asked for:
 
 - **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took about 90 to 100 s and gave 65 parts, so it is an offline step, cached once per object.
 - **YCB mesh origins sit off-center**, about 8 cm on the soup can. Positions come from each geom's center of mass, not the body frame.
-- **The robot filter in simulation is perfect.** It uses the segmentation image, while D2 defines the filter from the joint state. Evaluation therefore never measures filter errors; a joint-state filter is a later variant. After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
+- **The robot filter in simulation is perfect by default.** It uses the segmentation image, while D2 defines the filter from the joint state. `CameraConfig.joint_state_filter` filters from the joint state instead ("The robot filter from the joint state"). After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
 - **Attaching the object in the planner's collision model (D2) is project code.** MuJoCo's own attach builds models; it does not attach at runtime.
 - **MuJoCo 4.x is recent** (4.2.0 was published on 2026-12-16), so the version stays pinned.
 - **Licenses.** MuJoCo and the Menagerie Panda are Apache-2.0, `octomap-python` and OMPL are BSD-3-Clause, CoACD is MIT. YCB is reported as CC BY 4.0, which needs attribution; that is not confirmed here, which is one more reason the meshes are fetched, not committed.
@@ -496,7 +496,7 @@ Residual error of the primary camera over the same 110 scenes, measured as in th
 | model mismatch | 10.4 and 21.1 mm | 45 |
 | all four | 11.6 and 20.6 mm | 36 |
 
-The mismatch's size decides it: at half the size the residual is 5.4 and 11.1 mm (15 scenes worse), at a fifth 2.2 and 4.8 mm (1 scene worse). The shift does less harm than the scaling (6.2 and 10.2 mm alone, against 12.7 and 17.8 mm). A model 1 to 2 mm off per link becomes about 10 mm at the objects; why it is amplified that much has not been traced.
+The mismatch's size decides it: at half the size the residual is 5.4 and 11.1 mm (15 scenes worse), at a fifth 2.2 and 4.8 mm (1 scene worse). The shift does less harm than the scaling (6.2 and 10.2 mm alone, against 12.7 and 17.8 mm). A model 1 to 2 mm off per link becomes about 10 mm at the objects; the next subsection traces why.
 
 End to end on seeds 200 to 239 of each scene type, with all four imperfections (`results/realism/realistic.jsonl`):
 
@@ -518,6 +518,53 @@ No gain was measured: 11 gained and 12 lost. The default barely notices the impe
 | model mismatch | 44 | 48 | 8 and 4 (p 0.39) |
 
 Encoder, table and depth errors each leave the gain in place; the model mismatch halves it, and with all four together none is left. No run had a collision or a false-free plan. Whether self-calibration helps a real cell therefore turns on how closely the robot model matches the robot as the camera sees it, which this simulation cannot answer.
+
+**A fit that tolerates model mismatch.** Under model mismatch the error is almost all yaw. Over the 110 development trials the median error at the objects is 10.4 mm; taken one part at a time, yaw alone gives 9.5 mm, roll and pitch 0.4 mm and translation 1.7 mm, and the median yaw error is 0.97° (`results/robust-selfcal/`, `diag.py` and `diag.log`). The camera sees only links 0 to 2 (about 7,900, 14,500 and 16,300 pixels summed over five frames), which are close to surfaces of revolution about the first joint, and the table says nothing about yaw. The fit's weakest direction is yaw coupled with a sideways shift. Counting a turn by how far it moves a point 0.3 m away, that direction is 30 times weaker than the next; the ratio grows with that length, so it shows the ordering, not a fixed size. On 13 trials, mismatch on link 1 alone gives a median of 7.7 mm and on link 2 alone 7.8 mm, on link 0 alone 1.65 mm (`links.py` and `links.log`).
+
+With `CameraConfig.self_calibration_prior` (commit 33e24f7, off by default; the `self-calibrated-robust` variants), the fit is a maximum a posteriori one. The correction, a turn about the camera center and a shift of it, is pulled toward zero by the calibration error the cell expects, 5 mm and 0.5° per axis, and the table and the robot each count as one measurement accurate to 1 mm, since a model error is shared by thousands of neighboring points instead of being independent per point. Where the cell measures the pose well, the data decide; along yaw, the camera stays near where it was believed to be. The old fit is unchanged when the option is off.
+
+Residual error of the primary camera on the development seeds, as above (`results/robust-selfcal/residual.jsonl`):
+
+| Imperfection | Old fit | Worse than before | Weighted fit | Worse than before |
+|---|---|---|---|---|
+| none | 1.1 and 2.1 mm | 0 | 1.5 and 2.5 mm | 0 |
+| encoder | 1.3 and 2.3 mm | 0 | 1.5 and 2.5 mm | 0 |
+| table | 3.4 and 4.7 mm | 0 | 2.8 and 3.8 mm | 0 |
+| depth | 2.5 and 3.7 mm | 3 | 2.0 and 3.0 mm | 0 |
+| model mismatch | 10.4 and 21.1 mm | 45 | 1.7 and 3.1 mm | 0 |
+| all four | 11.6 and 20.6 mm | 36 | 3.3 and 4.5 mm | 0 |
+
+In a perfect cell the weighted fit costs about 0.3 mm of median error, and its worst case rises from 3.9 to 5.5 mm. A depth bias still moves the camera's pose by about 5 mm, which the points' own bias mostly cancels.
+
+End to end on two held-out sets of 120 scenes each, seeds 300 to 339 (run by the worker) and 200 to 239 (run after, as a confirmation; `heldout-300.jsonl`, `heldout-200.jsonl`), with all four imperfections. Gained and lost are against the column named, paired by scene and seed:
+
+| Seeds | Default | Old fit | Weighted fit | Weighted against default | Weighted against old |
+|---|---|---|---|---|---|
+| 300 to 339 | 64 | 72 | 78 | 19 and 5 (p 0.007) | 10 and 4 (p 0.18) |
+| 200 to 239 | 78 | 77 | 83 | 14 and 9 (p 0.41) | 11 and 5 (p 0.21) |
+| Both, 240 | 142 | 149 | 161 | 33 and 14 (p 0.008) | 21 and 9 (p 0.04) |
+
+And in a perfect cell, against the default and the old fit:
+
+| Seeds | Default | Old fit | Weighted fit | Weighted against default |
+|---|---|---|---|---|
+| 300 to 339 | 66 | not run | 80 | 17 and 3 (p 0.003) |
+| 200 to 239 | 77 | 86 | 83 | 13 and 7 (p 0.26) |
+| Both, 240 | 143 | | 163 | 30 and 10 (p 0.002) |
+
+No run had a collision or a false-free plan. With the imperfections, early touches fell from 32 trials to 12 on seeds 300 to 339 and from 34 to 6 on seeds 200 to 239, and approach corrections from 22 trials to 3 and from 22 to 4. The gain is clear on the first set and smaller on the second, where the default lost nothing to the imperfections (78, against its 77 without them). Pooled, the weighted fit beats both the default and the old fit. In a perfect cell it trails the old fit on seeds 200 to 239, 83 against 86 with 3 gained and 6 lost (p 0.51), which chance explains as well as its slightly larger residual does.
+
+Caveats. The prior's sizes are the ones the simulator draws its calibration error from; on hardware they would come from the spread of the cell's own calibration. On every third development trial (`sweep2.log`), a prior half or twice as wide gave median residuals of 2.5 and 1.6 mm under model mismatch and 3.8 and 3.4 mm at the objects with all four imperfections, against the old fit's 10.4 and 11.6 mm over all 110, so it is not knife-edge; the narrower prior raises the perfect cell's median to 2.1 mm. The 1 mm surface accuracy was chosen on the same development seeds. Halving it for the robot or the table, trimming the worst 20% of robot residuals, ending the matching at 10 mm instead of 6 mm, or dropping the normal test each left the median under model mismatch between 1.6 and 2.0 mm. The second camera, the two-camera variants and the joint-state robot filter have not been run with the weighted fit.
+
+## The robot filter from the joint state
+
+`mapping/robot_filter.py` (`CameraConfig.joint_state_filter`, off by default) removes from each depth frame the points within a margin of the robot's collision hulls, posed by forward kinematics at the reported joint angles. The rays of removed points still clear the space up to them. The hulls are what the camera renders and what self-calibration already holds, a margin on them is the same distance on every side, and the model mismatch imperfection applies to them. The planner's spheres would serve about as well: at 4 cm they cover the camera errors below as the hulls do at 5 cm, and with the hand near clutter they take fewer pixels of the target and the other objects together, 1 a frame against 6 (`results/joint-filter/`, `margin_coverage_spheres.txt` and `filter_errors_table.md`).
+
+The camera's pose error sets the margin. Over 2000 errors drawn from the config, one frame of the parked arm keeps robot pixels in 47% of them at 2 cm, 13% at 3 cm, 1.9% at 4 cm and 0.1% at 5 cm (`margin_coverage.py` and `margin_coverage.txt`). Encoder error of 0.5 to 1 mrad changes the kept count by under 1%. The margin is 5 cm. From the parked pose it removes no target or other object, and at most a few table pixels. With the hand posed 18 cm above the target, which no trial senses from, it would take a mean of 1 target pixel and 5 pixels of other objects per frame.
+
+The margin was first 4 cm. On seeds 300 to 339 that lost 2 of 120 trials without imperfections and 1 with them, because the camera errors of seeds 300 and 316 left 410 to 830 robot points across the five frames (`kept_points_margin40.py` and `.txt`), which blocked the shoulder links. At 5 cm both variants succeed on the same trials as the segmentation filter, 66 of 120 and 64 of 120 with realistic imperfections, with no collisions and no false-free plans. The 5 cm figures are not held out, since the margin changed after those losses.
+
+No image is taken while an object is held. A trial senses before its first grasp, and again only after the gripper opened on a failed one. With self-calibration on, the filter runs before the pose correction, so it still needs the wide margin. Filtering after the correction has not been built.
 
 ## Regrasping after a failed grasp
 
@@ -552,6 +599,11 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | Self-calibration with realistic imperfections: 77 against 78, 11 gained, 12 lost | `realism/realistic.jsonl` | `default-realistic`, `self-calibrated-realistic` |
 | One imperfection at a time, for example the encoder: 54 against 44, 12 and 2 | `realism/single-default.jsonl`, `realism/single-selfcal.jsonl` | `default-encoder-error`, `self-calibrated-encoder-error` |
 | Model mismatch alone: 48 against 44, 8 and 4 | `heldout-selfcal/heldout-200.jsonl`, `realism/single-selfcal.jsonl` | `default`, `self-calibrated-model-mismatch` |
+| Weighted self-calibration with realistic imperfections, seeds 300 to 339: 78 against 64, 19 gained, 5 lost | `robust-selfcal/heldout-300.jsonl` | `default-realistic`, `self-calibrated-robust-realistic` |
+| The same on seeds 200 to 239: 83 against 78, 14 and 9 | `robust-selfcal/heldout-200.jsonl`, `realism/realistic.jsonl` | the same |
+| Both sets: 33 and 14, p 0.008; against the old fit, 21 and 9 (`--baseline self-calibrated-realistic`) | the three files above | the same |
+| Weighted self-calibration in a perfect cell, both sets: 163 against 143, 30 and 10 | `robust-selfcal/heldout-300.jsonl`, `robust-selfcal/heldout-200.jsonl`, `heldout-selfcal/heldout-200.jsonl` | `default`, `self-calibrated-robust` |
+| Joint-state robot filter at 5 cm: 66 against 66 and 64 against 64, nothing gained or lost | `joint-filter/baselines-300.jsonl`, `joint-filter/margin50-300.jsonl` (the 4 cm runs are in `margin40-and-baselines-300.jsonl`) | `default`, `joint-state-filter`; `default-realistic`, `joint-state-filter-realistic` |
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
 

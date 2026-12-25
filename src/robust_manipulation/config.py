@@ -60,6 +60,19 @@ class CameraConfig:
     extrinsic_rotation_sigma_degrees: float = 0.5
     # Correct each camera's pose against the table top and the robot's own body.
     self_calibrate: bool = False
+    # With self_calibrate: also weigh how large calibration error is (the two extrinsic
+    # sigmas above), so that a robot model or table that is slightly off cannot drag
+    # the camera in directions the cell barely measures.
+    self_calibration_prior: bool = False
+    # For that fit: how far the table and the robot model may be from the real ones.
+    self_calibration_surface_sigma: float = 0.001  # meters
+    # D2's robot filter from the joint readings and the robot model, as a real system
+    # does it. Off, the simulator's segmentation image says which pixels are the robot.
+    joint_state_filter: bool = False
+    # Points this close to the model's hulls count as robot. It has to cover the
+    # camera's pose error, which is far larger than the depth noise or encoder error
+    # (docs/decisions.md, "The robot filter from the joint state").
+    joint_state_filter_margin: float = 0.05
     # One (position, target) pair per additional fixed camera.
     extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
 
@@ -152,8 +165,9 @@ class ImperfectionConfig:
 
     # Radians each joint's encoder reads off the true angle.
     encoder_offset: tuple[float, float] = (0.0, 0.0)
-    # How far the robot model that self-calibration matches is from the robot the
-    # camera sees: each link hull is scaled about its center and shifted.
+    # How far the robot model that self-calibration and the joint-state filter hold
+    # is from the robot the camera sees: each link hull is scaled about its center
+    # and shifted.
     hull_scale_error: tuple[float, float] = (0.0, 0.0)  # share of the hull's size
     hull_offset: tuple[float, float] = (0.0, 0.0)  # meters
     # The true table against the believed one, whose top is at z = 0.
