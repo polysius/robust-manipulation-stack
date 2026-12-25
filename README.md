@@ -8,6 +8,7 @@ There is no code yet. This repository holds the design vocabulary worked out bef
 
 - `docs/reframe.md` covers three things. It lists the readings the one-line description could have and which one was chosen. It ranks 11 terms by how much each changes what gets built, each with a confirmed citation. It also covers three neighboring fields, gaps the description leaves open, and two rewrites of the description: one you can say today and one target spec.
 - `docs/sources.md` lists every source cited in the reframe, with the URL that loaded and the exact quote that confirms the term's meaning. It ends with the sources that were cut because they could not be confirmed.
+- `CLAUDE.md` and `.claude/` carry the agent setup into cloud sessions. That covers the agent rules, the [pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and agents (MIT, see `.claude/LICENSE`), the checker and Explore agents, and the pstack model choices. A SessionStart hook installs `gh-axi` and `chrome-devtools-axi` in cloud sessions. Not carried over: the default and advisor model settings, other personal skills, the BuildPartner plugin, and `gnhf`.
 
 ## Open questions
 

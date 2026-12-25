@@ -1,0 +1,19 @@
+{
+  "enabledPlugins": {
+    "pstack@pstack-local": false
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/axi-session-start.sh\"",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}
