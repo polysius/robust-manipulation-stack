@@ -54,6 +54,7 @@ from robust_manipulation.mapping import (
     transfer_free_mask,
 )
 from robust_manipulation.mapping.registration import register_frames
+from robust_manipulation.mapping.self_calibration import calibrate_frames
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.prm import LazyPRM
 from robust_manipulation.planning.robot_model import PandaModel
@@ -375,6 +376,9 @@ def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
         _capture_view(scene, view_config, view, view_rng)
         for view, (view_config, view_rng) in enumerate(zip(views, view_rngs))
     ]
+    # The table and the robot's own body show each camera's error against the robot.
+    if config.camera.self_calibrate:
+        view_frames = [calibrate_frames(captured, scene, config.workspace) for captured in view_frames]
     # Each camera has its own calibration error, so the extra ones are aligned to
     # the primary camera before their frames reach the map.
     primary = view_frames[0]
