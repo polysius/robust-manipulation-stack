@@ -227,10 +227,13 @@ def run_trial(
         failed.append(plan.candidate)
         with _timed(timings, "recovery"):
             # Moving between places, so the transit grid: the fingers keep out of the target.
-            motions = return_to_start(executor, proposal.planner, proposal.transit_checker, q_start)
-        if motions is None:
+            trip = return_to_start(executor, proposal.planner, proposal.transit_checker, q_start)
+        if trip is None:
             result.retry_stopped_by = "no_way_home"
             break
+        motions, home_path = trip
+        # The way home is planned on a map the failed attempt may have made stale.
+        result.false_free |= path_collides(ground_truth, home_path, config.planner.edge_step)
         result.collided |= any(motion.collided for motion in motions)
         result.grasp_attempts[-1] |= _target_disturbance(scene)
         if result.collided:
@@ -238,9 +241,9 @@ def run_trial(
 
         # Later attempts draw from child streams, so the first attempt's draws stay
         # what they are without regrasping.
-        (attempt_rng,) = rng.spawn(1)
+        attempt_rng, noise_rng = rng.spawn(2)
         with _timed(timings, "sense_and_map"):
-            perception = sense(scene, config, copy.deepcopy(sensing_rng))
+            perception = sense(scene, config, copy.deepcopy(sensing_rng), noise_rng)
         if len(perception.target_points) == 0:
             result.retry_stopped_by = "no_target"
             break
@@ -364,17 +367,28 @@ def grasp_config_for(robot: PandaModel, config: StackConfig) -> GraspConfig:
     return replace(config.grasp, finger_depth=robot.palm_clearance - config.map.link_padding)
 
 
-def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
-    """Capture the configured number of frames from every camera and build the map."""
+def sense(
+    scene,
+    config: StackConfig,
+    rng: np.random.Generator,
+    noise_rng: np.random.Generator | None = None,
+) -> Perception:
+    """Capture the configured number of frames from every camera and build the map.
+
+    Each camera draws its calibration error from `rng`. Its pixel noise comes
+    from `rng` too, unless `noise_rng` is given: a second look at the scene
+    replays `rng` to keep the cameras' errors, and needs fresh noise.
+    """
     occupancy = OccupancyMap(config.map, config.workspace)
     views = config.camera.views()
     # Extra cameras draw from child streams, which leave `rng` itself untouched.
     # Adding a camera therefore changes neither the primary camera's images nor
     # the trial's later draws, so variants compare like with like.
     view_rngs = [rng, *rng.spawn(len(views) - 1)]
+    noise_rngs = view_rngs if noise_rng is None else noise_rng.spawn(len(views))
     view_frames = [
-        _capture_view(scene, view_config, view, view_rng)
-        for view, (view_config, view_rng) in enumerate(zip(views, view_rngs))
+        _capture_view(scene, view_config, view, view_rng, view_noise_rng)
+        for view, (view_config, view_rng, view_noise_rng) in enumerate(zip(views, view_rngs, noise_rngs))
     ]
     # The table and the robot's own body show each camera's error against the robot.
     if config.camera.self_calibrate:
@@ -410,12 +424,16 @@ def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
 
 
 def _capture_view(
-    scene, view_config: CameraConfig, view: int, rng: np.random.Generator
+    scene,
+    view_config: CameraConfig,
+    view: int,
+    rng: np.random.Generator,
+    noise_rng: np.random.Generator,
 ) -> list[SensorFrame]:
-    """One camera's frames, all with the same calibration error."""
+    """One camera's frames, all with the same calibration error from `rng`."""
     error = draw_extrinsic_error(rng, view_config)
     with DepthCamera(scene, view_config, view) as camera:
-        return [camera.capture(rng, error) for _ in range(view_config.frames)]
+        return [camera.capture(noise_rng, error) for _ in range(view_config.frames)]
 
 
 def _frustum_of(frame: SensorFrame, config: StackConfig) -> CameraFrustum:

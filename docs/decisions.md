@@ -10,7 +10,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 
 - **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
-- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
+- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
 - **Decide:** whether to turn on camera self-calibration by default. It cuts the pose error against the robot about tenfold and early touches from 21 to 4, and success rose from 65 to 74 of 110 (p of about 0.08), in a simulation that flatters it ("Correcting each camera against the table and the robot").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
@@ -390,7 +390,7 @@ Six seeds gained a success and none lost one. The touches still happen about as 
 
 ## Fingers in unknown space, end to end
 
-The second evaluation measured the fingers-only loosening of D2 as reachability. It now runs end to end as the `fingers-in-unknown` variant (commit eec0840, off by default): during approach, closing and lift the fingers, and only the finger links, may enter any unknown voxel. The lift is included because it starts with the fingers where the approach left them. Transit, the pre-grasp and transfer keep D2's rules, and so do the hand and the rest of the arm. Same 110 seeds as the third evaluation, without the oracle, against D2 with the approach fix (`results/fingers-in-unknown/`, `results/approach-fix/`):
+The second evaluation measured the fingers-only loosening of D2 as reachability. It now runs end to end as the `fingers-in-unknown` variant (commit eec0840, off by default): during approach, closing and lift the fingers, and only the finger links, may enter any unknown voxel. The lift is included because it starts with the fingers where the approach left them. The guarded approach's corrections are checked on the same grid as the approach, so they get the loosening too, including the move across to a shifted pre-grasp. Transit, the planned pre-grasp and transfer keep D2's rules, and so do the hand and the rest of the arm. Same 110 seeds as the third evaluation, without the oracle, against D2 with the approach fix (`results/fingers-in-unknown/`, `results/approach-fix/`):
 
 | Scenes | D2 | Fingers in unknown space | All unknown space free |
 |---|---|---|---|
@@ -403,7 +403,7 @@ The free-space column comes from the third evaluation, before the approach fix, 
 
 **It closes 5 of the 17 scenes between D2 and free space.** In beside scenes it gained seeds 0, 5, 10, 40 and 44 over D2 and lost none (a sign test gives p of about 0.06, and the intervals overlap). Of D2's 15 beside scenes with no grasp, the same 6 the probe found get a reachable grasp, but only 2 succeed: 3 fail the grasp, on 2 of them closing on nothing, and 1 finds no plan. The other 3 gains had been failed grasps under D2. Open and hidden scenes do not change.
 
-**No collision, which says less than it sounds.** None of the 110 trials collided and no planned path collided in ground truth. A replay found 16 executed trials whose approach or lift D2's own grid would have rejected, so 16 trials actually used the loosening: 10 succeeded, 6 failed the grasp. Zero collisions in 16 still allows a true rate up to about 19%. These are also the seeds the loosening was diagnosed on, not held-out ones.
+**No collision, which says less than it sounds.** None of the 110 trials collided and no planned path collided in ground truth. A replay found 16 executed trials whose approach or lift D2's own grid would have rejected, and 3 more (beside 18 and 25, hidden 18) made corrections only the loosening allowed, so at least 19 trials actually used it: 10 succeeded, 9 failed the grasp. Zero collisions in 19 still allows a true rate up to about 17%. These are also the seeds the loosening was diagnosed on, not held-out ones.
 
 **On held-out seeds.** The same three policies on 50 beside seeds the loosening was not diagnosed on, 100 to 149, at commit e97b8c8 with the approach fix, without the oracle (`results/heldout-beside/`):
 
@@ -414,7 +414,7 @@ The free-space column comes from the third evaluation, before the approach fix, 
 
 These seeds are easier than 0 to 49 for every policy. The loosening gained seeds 106, 117 and 141 and lost none. In 13 executed trials its run differed from D2's, in outcome or in the planner's collision checks, so at most 13 used it, and none collided.
 
-Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 29 trials used the loosening, and zero collisions in 29 still allows a rate up to about 12%. Taken together, the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
+Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 32 trials used the loosening, and zero collisions in 32 still allows a rate up to about 11%. Taken together, the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
 
 ## Baselines for the grasp module
 
@@ -448,7 +448,7 @@ Residual pose error over the same 110 trials, as the RMS displacement of points 
 
 The robot does nearly all the work: links 0 to 2 fill about 7,750 pixels of the primary camera's frame at the start pose. The table alone removes the height error but nothing horizontal, and it leaves the error worse than before in 29 of the primary camera's 110 trials. With both, no camera ended worse than before in any of the 220 calibrations, and the worst residual was 3.9 mm. Adding the table to the robot makes the residual slightly larger; why has not been traced.
 
-Outcomes against the third evaluation's D2 rows, same seeds, at commit a5237d2 before the approach fix (`results/self-calibration/selfcal.jsonl`):
+Outcomes against the third evaluation's D2 rows, same seeds, at commit 9a88ee1 (a5237d2 with self-calibration, before the approach fix; `results/self-calibration/selfcal.jsonl`):
 
 | Scenes | D2 | Self-calibrated | Gained and lost |
 |---|---|---|---|

@@ -98,6 +98,23 @@ def test_only_extra_cameras_are_registered(monkeypatch):
     assert moving == perception.frames[config.camera.frames :]
 
 
+@pytest.mark.sim
+def test_a_second_look_keeps_the_calibration_error_and_draws_new_noise():
+    spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
+    config = StackConfig()
+    scene = build_scene(spec, config)
+    first_stream = np.random.default_rng(3)
+    replay = np.random.default_rng(3)
+
+    first = sense(scene, config, first_stream)
+    second = sense(scene, config, replay, noise_rng=np.random.default_rng(4))
+
+    for before, again in zip(first.frames, second.frames):
+        np.testing.assert_array_equal(before.camera_position, again.camera_position)
+        np.testing.assert_array_equal(before.camera_rotation, again.camera_rotation)
+        assert not np.array_equal(before.depth, again.depth)
+
+
 def test_summary_counts_outcomes_and_oracle_runs():
     records = [
         {"variant": "default", "scene_type": "hidden", "seed": 0, "outcome": "success", "seconds": 10.0},

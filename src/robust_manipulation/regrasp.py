@@ -46,16 +46,17 @@ def return_to_start(
     planner: LazyPRM,
     checker: ConfigurationChecker,
     q_start: np.ndarray,
-) -> list[ExecutionResult] | None:
+) -> tuple[list[ExecutionResult], np.ndarray] | None:
     """Open the gripper and bring the arm back to where it can see the table again.
 
-    The hand has already backed out of the object, because it has been lifted. The
-    way home is planned on the map from here. None, after opening the gripper, if
-    the planner finds no way: retracing the way the arm came would take the open
-    hand back down beside an object it may just have knocked over.
+    Returns the motions and the planned path home. The hand has already backed
+    out of the object, because it has been lifted. The way home is planned on the
+    map from here. None, after opening the gripper, if the planner finds no way:
+    retracing the way the arm came would take the open hand back down beside an
+    object it may just have knocked over.
     """
     opened = executor.open_gripper()
     home = planner.query(opened.final_arm_qpos, q_start, checker)
     if not home.solved:
         return None
-    return [opened, executor.follow(home.path)]
+    return [opened, executor.follow(home.path)], home.path

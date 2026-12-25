@@ -53,8 +53,10 @@ def guarded_approach(
 
     `q_lift` is the planned lift above the grasp. A shift is only taken if `checker`
     finds the way back out, the way down and the lift from the new grasp all free
-    on the map, so a touch never leads the hand into unknown space. Otherwise, and
-    after MAX_CORRECTIONS, the hand goes on slowly along the line it was on.
+    on the map, so a touch leads the hand nowhere the approach itself could not go:
+    under D2, never into unknown space, and with `fingers_enter_unknown` the
+    fingers alone may enter it. Otherwise, and after MAX_CORRECTIONS, the hand
+    goes on slowly along the line it was on.
     """
     goal = candidate.position
     path = approach_path
