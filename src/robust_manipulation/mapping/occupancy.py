@@ -91,7 +91,8 @@ class OccupancyMap:
         self.revision += 1
 
     def _box_span(self, origin: np.ndarray, endpoints: np.ndarray) -> tuple[np.ndarray, ...]:
-        """Unit directions of the rays and the distances where each enters and leaves the box.
+        """Unit directions and lengths of the rays, and the distances where each
+        enters and leaves the box (or ends, if that comes first).
 
         The slab method: a ray is inside the box where it is inside all three
         pairs of parallel planes. A ray that misses the box gets enter >= leave.
@@ -106,21 +107,23 @@ class OccupancyMap:
         to_upper = (self._box_max - origin) / safe
         enter = np.maximum(np.minimum(to_lower, to_upper).max(axis=1), 0.0)
         leave = np.minimum(np.maximum(to_lower, to_upper).min(axis=1), lengths)
-        return directions, enter, leave
+        return directions, lengths, enter, leave
 
     def _mark_along_rays(
         self, padded: np.ndarray, origin: np.ndarray, endpoints: np.ndarray, stop_short: float
     ) -> None:
         """Mark each box voxel a ray from origin passes through before its end.
 
-        padded is the box's grid with one more layer of voxels on every side.
+        A ray stops stop_short before its own end, but runs on to the box's face
+        when it leaves the box first: nothing ended it there. padded is the box's
+        grid with one more layer of voxels on every side.
         """
         # Chunks keep the per-crossing arrays small enough to stay in the CPU cache.
         for chunk in np.array_split(endpoints, max(1, len(endpoints) // _RAYS_PER_CHUNK)):
-            directions, enter, leave = self._box_span(origin, chunk)
+            directions, lengths, enter, leave = self._box_span(origin, chunk)
             # The margin keeps rounding from carrying a ray over a face that lies
             # exactly where it should stop.
-            stop = leave - stop_short - _END_MARGIN * self.resolution
+            stop = np.minimum(leave, lengths - stop_short) - _END_MARGIN * self.resolution
             crosses = stop > enter
             start_points = origin + directions[crosses] * enter[crosses, None]
             end_points = origin + directions[crosses] * stop[crosses, None]

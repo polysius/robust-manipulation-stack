@@ -296,7 +296,7 @@ def _park_arm(model: mujoco.MjModel, data: mujoco.MjData, arm_qpos) -> None:
 
 
 def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
-    """Compile the scene, reset the arm to its home pose and let the objects settle."""
+    """Compile the scene, park the arm at its start pose and let the objects settle."""
     names = [p.name for p in spec.placements]
     if len(set(names)) != len(names):
         raise ValueError(f"object names must be unique: {names}")
@@ -434,8 +434,9 @@ def _beside(
 ) -> tuple[float, float]:
     """A spot for `placement` next to `anchor`, across the camera's line of sight.
 
-    The footprints end up 2 to 4 cm apart: a finger reaching into that gap, which
-    the camera cannot see, would hit the anchor.
+    The bounding circles of the two footprints end up 2 to 4 cm apart, which
+    leaves 2 to 6 cm between the objects themselves: a finger reaching into that
+    gap, which the camera cannot see, would hit the anchor.
     """
     toward_camera = np.subtract(camera.position[:2], anchor.xy)
     across = np.array([-toward_camera[1], toward_camera[0]]) / np.linalg.norm(toward_camera)

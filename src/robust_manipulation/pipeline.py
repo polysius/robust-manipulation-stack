@@ -153,21 +153,24 @@ def run_trial(
             ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
         )
     result = TrialResult("no_grasp", candidates=len(candidates), reachable=len(reachable), timings=timings)
-    if not reachable:
-        return result
-
-    with _timed(timings, "planning"):
-        sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
-        planner = LazyPRM(robot.joint_limits, sampler, config.planner)
-        planner.build(transit_checker)
-        setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
-        plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, result.plan_stats)
+    plan = None
+    if reachable:
+        with _timed(timings, "planning"):
+            sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
+            planner = LazyPRM(robot.joint_limits, sampler, config.planner)
+            planner.build(transit_checker)
+            setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
+            plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, result.plan_stats)
     if plan is None:
-        result.outcome = "no_plan"
-        if run_oracle:
+        if reachable:
+            result.outcome = "no_plan"
+        # D1 counts a trial as false-blocked whenever the map rules out a plan that
+        # the true scene allows, including when it rules out every grasp pose. With
+        # no candidates at all there is nothing for the map to have blocked.
+        if run_oracle and ranked:
             with _timed(timings, "oracle"):
                 result.false_blocked = oracle_finds_plan(
-                    ground_truth, robot, config, rng, q_start, reachable, scene.target_body_id
+                    ground_truth, robot, config, rng, q_start, ranked, scene.target_body_id
                 )
         return result
 
@@ -322,21 +325,25 @@ def oracle_finds_plan(
     config: StackConfig,
     rng: np.random.Generator,
     q_start: np.ndarray,
-    reachable: list,
+    ranked: list[GraspCandidate],
     target_body_id: int,
 ) -> bool:
-    """D4's oracle: the same planning chain, for the same grasps, on true geometry
-    with ten times the budget.
+    """D4's oracle: the stack's chain from the reachability filter on, for the same
+    ranked candidates, on true geometry with ten times the planning budget.
 
-    From the approach on, touching the target is allowed. Ground truth does not
-    carry the object with the hand, so the oracle's transfer is more permissive
-    than the stack's, which counts the held object.
+    Reachability is judged on true geometry too, so a grasp pose the map wrongly
+    blocked still gets its chance. From the approach on, touching the target is
+    allowed. Ground truth does not carry the object with the hand, so the oracle's
+    transfer is more permissive than the stack's, which counts the held object.
     """
     oracle_config = _scaled_budget(config.planner, ORACLE_BUDGET_FACTOR)
     step = oracle_config.edge_step
     transit = GroundTruthChecker(ground_truth, robot, step, "oracle_transit")
     near_target = GroundTruthChecker(ground_truth, robot, step, "oracle_grasp", [target_body_id])
     setup = PlanningSetup(transit, near_target, lambda index, q_grasp: near_target)
+    reachable = reachable_grasps(ranked, robot, transit, near_target, q_start, limit=MAX_PLANNED_GRASPS)
+    if not reachable:
+        return False
 
     sampler = make_sampler(oracle_config.sampler, robot.joint_limits, rng, oracle_config)
     planner = LazyPRM(robot.joint_limits, sampler, oracle_config)

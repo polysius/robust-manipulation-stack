@@ -45,6 +45,19 @@ def test_clear_only_ray_frees_the_way_but_not_its_end():
     assert state_at(grid, behind)[0] == VoxelState.UNKNOWN
 
 
+def test_clear_only_ray_leaving_the_box_clears_up_to_the_face():
+    occupancy = OccupancyMap(MapConfig(), WorkspaceConfig())
+    above_the_floor = np.array([CAMERA[0], CAMERA[1], 0.3])
+    far_below = np.array([CAMERA[0], CAMERA[1], -2.0])
+    occupancy.insert(frame(np.zeros((0, 3)), free_ray_endpoints=[far_below]))
+    grid = occupancy.to_voxel_grid()
+
+    # Nothing ended the ray at the box's floor, so the bottom voxel is free too.
+    bottom_layer = grid.origin[2] + grid.resolution / 2
+    assert state_at(grid, above_the_floor)[0] == VoxelState.FREE
+    assert state_at(grid, [CAMERA[0], CAMERA[1], bottom_layer])[0] == VoxelState.FREE
+
+
 def test_duplicate_points_count_once_per_frame():
     occupancy = OccupancyMap(MapConfig(), WorkspaceConfig())
     surface = np.array([0.4, 0.0, 0.3])
