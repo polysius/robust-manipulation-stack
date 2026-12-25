@@ -224,6 +224,25 @@ The first end-to-end runs failed in ways the decisions did not foresee. Each fix
 
 **Scenes now test D2 directly.** Hidden objects were placed behind an occluder but the target was placed at random, so the hidden object was almost never near a finger or a link, and treating unknown space as free caused no collisions. Beside scenes stand the target next to the hidden object, across the camera's line of sight: their bounding circles are 2 to 4 cm apart, which leaves 2 to 6 cm between the objects themselves.
 
+## First evaluation
+
+`results/eval-third.jsonl`, at commit 298263b: D2's policy (`default`) against treating unknown space as free (`unknown-free`), 15 seeds of each scene type, with the false-blocked oracle on.
+
+| Variant | Scenes | Success (95% interval) | Collisions | Outcomes |
+|---|---|---|---|---|
+| default | beside | 4 of 15 (11% to 52%) | 0 | grasp failed 8, no grasp 3 |
+| default | hidden | 10 of 15 (42% to 85%) | 0 | grasp failed 4, no grasp 1 |
+| default | open | 10 of 15 (42% to 85%) | 0 | grasp failed 3, no grasp 2 |
+| unknown-free | beside | 7 of 15 (25% to 70%) | 2 | grasp failed 6 |
+| unknown-free | hidden | 10 of 15 (42% to 85%) | 0 | grasp failed 4, no plan 1 |
+| unknown-free | open | 10 of 15 (42% to 85%) | 0 | grasp failed 3, no grasp 2 |
+
+Treating unknown space as free collided only in beside scenes, and both of its collisions were in the planned paths, so they count as false-free. D2 had no collisions in 45 trials. Its cost showed in the same scenes: in beside seeds 8, 9 and 13 the map ruled out every grasp pose, and treating unknown space as free succeeded in 8 and 13 and collided in 9. D2 expects a second view to recover these; the stack has one camera.
+
+Fifteen seeds do not separate the two policies: the success intervals overlap, and 2 collisions in 15 trials has an interval of 4% to 38%. The direction matches D2's argument, but the round is too small to confirm it. False-blocked was not yet checked for trials where the map rejected every grasp, so the beside row's three are unscored. The oracle now covers them.
+
+Across all scene types, the largest failure is the grasp itself: 28 of 90 trials planned and executed a grasp that slipped during the lift.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
