@@ -85,6 +85,20 @@ def test_a_model_turned_against_the_robot_does_not_drag_the_camera_with_it():
     assert _worst_grid_motion(*weighed) < 0.004
 
 
+def test_a_zero_surface_sigma_trusts_the_surfaces_completely():
+    rng = np.random.default_rng(0)
+    base = _robot_base(rng)
+    table = _tilted_table(rng, degrees=0.0)
+    turn = Rotation.from_euler("z", 1.0, degrees=True).as_matrix()
+    model = Surface(base.points @ turn.T, base.normals @ turn.T)
+    exact = CalibrationPrior(position_sigma=0.005, rotation_sigma_degrees=0.5, surface_sigma=0.0)
+
+    rotation, translation = solve_correction(table, _seen(base, rng), model, CAMERA, exact)
+
+    # With nothing to weigh against, the fit follows the turned model as the unweighted one does.
+    assert _worst_grid_motion(rotation, translation) > 0.008
+
+
 def test_the_prior_still_lets_a_calibration_error_be_corrected():
     rng = np.random.default_rng(0)
     model = _robot_base(rng)

@@ -315,12 +315,13 @@ def _step_with_prior(
 
     information = precision.copy()
     pull = -precision @ correction
+    surface_sigma = max(prior.surface_sigma, 1e-9)  # zero means exact surfaces: the prior has no say
     for part in parts:
         if not part.any():
             continue
         jacobian = np.hstack([np.cross(points[part] - camera, normals[part]), normals[part]])
         residual = np.sum((matches[part] - points[part]) * normals[part], axis=1)
-        weight = 1.0 / (len(residual) * prior.surface_sigma**2)
+        weight = 1.0 / (len(residual) * surface_sigma**2)
         information += weight * jacobian.T @ jacobian
         pull += weight * jacobian.T @ residual
 
