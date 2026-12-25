@@ -258,7 +258,7 @@ Across all scene types, the largest failure is the grasp itself: 28 of 90 trials
 
 **D2 prevents collisions where they matter, and pays for it in success.** In beside scenes, treating unknown space as free collided in 7 of 50 trials, 6 of them already in the planned path, and D2 in none; the intervals do not overlap. Paired by seed, unknown-as-free succeeded where D2 did not in 14 scenes, 12 of them where D2 found no grasp, and D2 succeeded where unknown-as-free did not in 5, 3 of them collisions. In open and hidden scenes neither policy collided, and D2's lower success is within the noise.
 
-**Why D2 finds no grasp beside a hidden object.** A replay of all 15 such scenes found no bug. The target stands partly in the occluder's shadow (55% to 82% of it visible), and in every scene each of the top 20 grasps puts the hand, the fingers or the pre-grasp pose into unknown space behind the occluder. That is D2 working as written: the hidden object sits in exactly that kind of space. Padding, the target's shadow region and the closing direction were each ruled out. The loosenings that would recover these scenes, measured as reachability against ground truth:
+**Why D2 finds no grasp beside a hidden object.** A replay of all 15 such scenes found no bug. The target stands partly in the occluder's shadow (55% to 82% of it visible), and in every scene each of the top 20 grasps puts the hand, the fingers or the pre-grasp pose into unknown space behind the occluder. That is D2 working as written: the hidden object sits in exactly that kind of space. Padding, the target's shadow region and the closing direction were each ruled out. The loosenings that would recover these scenes, measured as reachability against ground truth with the diagnosis's probe scripts (`results/beside-diagnosis/`, output in `probe3.out`):
 
 | Loosening | Scenes with a reachable grasp | First grasp collides in ground truth |
 |---|---|---|
@@ -268,9 +268,9 @@ Across all scene types, the largest failure is the grasp itself: 28 of 90 trials
 | Hand and fingers may enter any unknown space | 15 of 15 | 3 of 15 |
 | All unknown space free | 15 of 15 | 2 of 15 |
 
-Freeing unknown space for the fingers alone had no collisions here, but 6 scenes cannot show it is safe, and it breaks D2's "nothing else is freed". D2's own answer is a second view, which is being measured as an optional `two-views` variant. Whether to loosen D2 is the owner's call.
+Freeing unknown space for the fingers alone had no collisions here, but 6 scenes cannot show it is safe, and it breaks D2's "nothing else is freed". D2's own answer is a second view, measured in "A second view" below. Whether to loosen D2 is the owner's call.
 
-**D1: after 5 frames the map is nearly binary.** Across the 80 open and hidden trials, 98.3% to 98.8% of observed voxels sit at the lower clamp and 0.9% to 1.2% at the upper clamp. The threshold sweep (0.3 and 0.7) is running; with so few voxels in between, little change is expected, which is D1's sign that the probabilities carry little the planner needs.
+**D1: after 5 frames the map is nearly binary.** Across the 80 open and hidden trials, 98.3% to 98.8% of observed voxels sit at the lower clamp and 0.9% to 1.2% at the upper clamp. With so few voxels in between, moving the threshold should change little; "D1's threshold sweep" below confirms it.
 
 **Smaller findings.**
 - The fingers needed D2's grasp exception at 58 of 74 executed grasp poses.
@@ -289,7 +289,7 @@ D2 says another view should recover what one camera cannot see, so the evaluatio
 
 **Beside a hidden object, the second view does what D2 expects.** 15 scenes gained a success (7 of them where one camera found no grasp) and 5 lost one. It beats treating unknown space as free, 62% against 60%, without that policy's 7 collisions.
 
-**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 lost every grasp although freeing unknown space would not have helped, so surfaces the second camera added block them. The likely cause, not yet confirmed, is calibration: each camera carries its own error, so the two views of one surface can sit about a centimeter apart and thicken it. If so, registering the second cloud to the first, as multi-camera cells do, would remove it.
+**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 generated no grasp candidates at all, as did beside seed 11. The cause is calibration: each camera carries its own error, and in these scenes the two views of the target sit 1.7 to 2.8 cm apart. The merged target cloud then measures 7.7 to 11.4 cm across every closing direction, more than the gripper opens, while each view alone gives over 100 candidates, and so does the merged cloud with no calibration error. Registering each extra camera's cloud to the first, as multi-camera cells do, should remove this; it is being built.
 
 **The target's shadow with two cameras.** The first version freed, for the fingers, the space behind the target as seen from either camera. A voxel behind the target for one camera but in view of the other, and not behind the target from there, is hidden from that camera by something else, possibly the neighbor it belongs to. The shadow now keeps only what the target hides from every camera that could see it. That cost 3 beside successes (34 of 50 before, `results/twoview-union/`), with no collision in either version.
 
@@ -319,7 +319,7 @@ D2 says another view should recover what one camera cannot see, so the evaluatio
 
 Every query was solved, by every sampler.
 
-**Uniform stays the default under the rule.** Cell-based sampling is worse in both the median and the spread on all three scene types. It needs about 2,200 more checks to place the same 2,000 valid nodes: about 29% of its draws pass, against 43% for uniform, because the retries in mostly blocked cells that "Failure modes" foresaw are spent in the blocked part. Halton is level with uniform. The empty-gap check behaves as predicted: at 2,000 nodes the cell-based sampler's largest gap is about 4% below uniform's and Halton's 2% to 3% below.
+**Uniform stays the default under the rule.** Cell-based sampling is worse in both the median and the spread on all three scene types. It needs about 2,200 more checks to place the same 2,000 valid nodes: about 29% of its draws pass, against 43% for uniform, because the retries in mostly blocked cells that "Failure modes" foresaw are spent in the blocked part. Halton is level with uniform. The empty-gap check behaves as predicted: at 2,000 nodes the cell-based sampler's largest gap is about 4% below uniform's and Halton's 1% to 3% below.
 
 **The study says little about the planner.** The straight edge from start to goal solved 89% to 98% of queries, so the roadmap was rarely used; the narrow reach is tight for the hand but not for the arm, which comes down from above. For the same reason the end-biased samples showed only their cost: about 1,000 checks per run, 87% of the checks spent in queries, with no query they rescued. Their worth can only show where a detour is needed. A fourth scene, where a thin post stands in the way of the transfer swing, blocks the straight edge in 49 of 50 transfers; it came after the rule was set, so it is reported beside the three but cannot change the verdict.
 

@@ -156,6 +156,22 @@ def test_the_post_scene_is_reported_but_cannot_decide_the_verdict():
     assert "Verdict at end-bias share 0.25: uniform stays" in report
 
 
+def test_no_verdict_without_a_scene_type_the_rule_counts():
+    records = [
+        _query_record(seed, query, True, 40 + seed, sampler, share) | {"scene_type": "post"}
+        for seed in range(5)
+        for query in QUERIES
+        for sampler in SAMPLERS
+        for share in END_BIAS_SHARES
+    ]
+
+    report = format_report(records)
+
+    assert "uniform stays" not in report
+    assert "Verdict at end-bias share 0.25: none" in report
+    assert "beat 0.0 under the rule? no scene type the rule counts is here" in report
+
+
 def test_empty_gap_is_the_farthest_a_probe_gets_from_every_node():
     limits = np.array([[0.0, 2.0], [0.0, 2.0]])
     planner = LazyPRM(limits, sampler=None, config=PlannerConfig())

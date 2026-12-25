@@ -194,13 +194,15 @@ def run_trial(
     if plan is None:
         if reachable:
             result.outcome = "no_plan"
-        with _timed(timings, "blocked_by_unknown"):
-            result.blocked_by_unknown = succeeds_with_unknown_free(
-                perception, config, robot, q_start, ranked, planner_rng
-            )
+        # With no candidates at all there is nothing for the map to have blocked,
+        # so neither question applies and both stay None.
+        if ranked:
+            with _timed(timings, "blocked_by_unknown"):
+                result.blocked_by_unknown = succeeds_with_unknown_free(
+                    perception, config, robot, q_start, ranked, planner_rng
+                )
         # D1 counts a trial as false-blocked whenever the map rules out a plan that
-        # the true scene allows, including when it rules out every grasp pose. With
-        # no candidates at all there is nothing for the map to have blocked.
+        # the true scene allows, including when it rules out every grasp pose.
         if run_oracle and ranked:
             with _timed(timings, "oracle"):
                 result.false_blocked = oracle_finds_plan(

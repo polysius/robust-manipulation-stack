@@ -147,6 +147,30 @@ def test_fallback_does_not_recheck_what_the_first_search_checked():
     assert len(checker.asked) == len(set(checker.asked))
 
 
+class OnlyEndsChecker(BoxChecker):
+    """Nothing is valid but the query's start and goal, so no end sample ever is."""
+
+    def __init__(self):
+        super().__init__(EMPTY, key="only ends")
+
+    def is_valid(self, q):
+        self.num_checks += 1
+        return bool(np.allclose(q, START) or np.allclose(q, GOAL))
+
+
+def test_a_budget_spent_on_end_samples_is_reported_as_the_budget():
+    first_search = make_prm(end_bias_share=0.0).query(START, GOAL, OnlyEndsChecker())
+    assert first_search.stats["reason"] == "no_path"
+    # Leave a few checks after the first search: the end samples use them up.
+    budget = first_search.stats["collision_checks"] + 5
+
+    result = make_prm(max_collision_checks=budget).query(START, GOAL, OnlyEndsChecker())
+
+    assert result.stats["fallback"] and result.stats["end_bias_nodes"] == 0
+    assert result.stats["collision_checks"] == budget
+    assert result.stats["reason"] == "budget"
+
+
 def test_never_returns_a_path_through_an_invalid_edge():
     result = make_prm().query(START, GOAL, BoxChecker(THIN_WALL))
 

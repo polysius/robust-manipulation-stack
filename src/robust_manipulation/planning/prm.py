@@ -279,7 +279,9 @@ class LazyPRM:
         stats["edges_checked"] = graph.edges_checked
         stats["search_iterations"] = graph.search_iterations
         if path is None:
-            return finish(None, reason)
+            # The end samples can spend the rest of the budget without finding one
+            # valid node; the search then never ran again, and the budget ended it.
+            return finish(None, "budget" if budget.exhausted else reason)
         return finish(self._shortcut(graph.nodes[path], checker, budget), None)
 
     def _sample_near_ends(

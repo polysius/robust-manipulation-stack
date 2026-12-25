@@ -435,8 +435,11 @@ def _format_samplers(records: list[dict], runs: dict, share: float) -> str:
         note = "" if scene_type in RULE_SCENE_TYPES else " (exploratory, outside the rule)"
         parts.append(f"{scene_type}, end-bias share {share}{note}\n{_format_table(rows)}")
 
-    winners = [name for name, found in comparisons.items() if replaces_baseline(found)]
-    verdict = f"{', '.join(winners)} qualifies to replace uniform" if winners else "uniform stays"
+    if comparisons:
+        winners = [name for name, found in comparisons.items() if replaces_baseline(found)]
+        verdict = f"{', '.join(winners)} qualifies to replace uniform" if winners else "uniform stays"
+    else:
+        verdict = f"none, since no scene type the rule counts ({', '.join(RULE_SCENE_TYPES)}) is here"
     parts.append(f"Verdict at end-bias share {share}: {verdict}")
     return "\n\n".join(parts)
 
@@ -472,7 +475,7 @@ def _format_end_bias(runs: dict) -> str:
     verdicts = ", ".join(
         f"{sampler}: {'yes' if replaces_baseline(found) else 'no'}"
         for sampler, found in comparisons.items()
-    )
+    ) or "no scene type the rule counts is here"
     return (
         f"End-bias ablation, share {DEFAULT_END_BIAS} against 0.0\n{_format_table(rows)}\n"
         f"Does the share {DEFAULT_END_BIAS} beat 0.0 under the rule? {verdicts}"
