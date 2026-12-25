@@ -70,6 +70,7 @@ VARIANTS = {
     "fingers-in-unknown": _with_map(fingers_enter_unknown=True),
     "grasp-centroid": _with_grasp(strategy="centroid"),
     "grasp-unranked": _with_grasp(strategy="unranked"),
+    "regrasp": lambda config: replace(config, regrasp=replace(config.regrasp, max_attempts=3)),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
@@ -127,6 +128,10 @@ def run_job(job: Job) -> dict:
             "blocked_by_unknown": result.blocked_by_unknown,
             "touched_target_before_close": result.touched_target_before_close,
             "approach_corrections": result.approach_corrections,
+            "attempts": result.attempts,
+            "success_attempt": result.success_attempt,
+            "grasp_attempts": result.grasp_attempts,
+            "retry_stopped_by": result.retry_stopped_by,
             "collision_checks": sum(s.get("collision_checks", 0) for s in result.plan_stats),
             "plan_stats": result.plan_stats,
             "timings": result.timings,

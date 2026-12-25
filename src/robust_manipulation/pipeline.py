@@ -11,6 +11,8 @@ The steps follow docs/decisions.md:
   drop-off configuration with the target attached; the approach, closing and
   lift are short straight motions, and the approach stops and shifts when a
   finger touches something early;
+- if the gripper reports that it holds nothing, get clear, look again and try
+  another grasp, up to the configured number of attempts (one by default);
 - execute in MuJoCo, holding the object by friction, and compare every planned
   path with the true scene to count false-free plans (D1).
 """
@@ -24,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from robust_manipulation.config import CameraConfig, GraspConfig, StackConfig
 from robust_manipulation.data import (
@@ -56,6 +59,7 @@ from robust_manipulation.planning.prm import LazyPRM
 from robust_manipulation.planning.robot_model import PandaModel
 from robust_manipulation.planning.samplers import make_sampler
 from robust_manipulation.planning.straight_line import is_path_valid, straight_line_path
+from robust_manipulation.regrasp import detect_failed_grasp, return_to_start, skip_near_failed
 from robust_manipulation.sim.camera import DepthCamera, draw_extrinsic_error
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.ground_truth import GroundTruth
@@ -94,6 +98,10 @@ class TrialResult:
     touched_target_before_close: bool | None = None  # None unless the plan was executed
     approach_corrections: int | None = None  # times the hand backed out and shifted
     plan_stats: list[dict] = field(default_factory=list)
+    attempts: int = 0  # grasps executed
+    success_attempt: int | None = None  # which attempt lifted the target, counting from 1
+    grasp_attempts: list[dict] = field(default_factory=list)  # one per executed attempt
+    retry_stopped_by: str | None = None  # why a failed grasp got no further attempt
     timings: dict[str, float] = field(default_factory=dict)
 
 
@@ -160,6 +168,9 @@ def run_trial(
     executor = Executor(scene)
     ground_truth = GroundTruth(scene)
 
+    # The camera's calibration error is a property of the camera, so every look at
+    # the scene has to draw the same one. Replaying this copy of the stream does that.
+    sensing_rng = copy.deepcopy(rng)
     with _timed(timings, "sense_and_map"):
         perception = sense(scene, config, rng)
     at_min, at_max = clamp_shares(perception.voxels.probabilities, config.map)
@@ -167,6 +178,150 @@ def run_trial(
         return TrialResult("no_target", clamp_min_share=at_min, clamp_max_share=at_max, timings=timings)
 
     q_start = perception.frames[-1].arm_qpos
+    result = TrialResult("no_grasp", timings=timings)
+    proposal = propose_plan(robot, config, perception, q_start, rng, timings, result.plan_stats)
+    result.candidates, result.reachable = proposal.candidates, len(proposal.reachable)
+    result.clamp_min_share, result.clamp_max_share = at_min, at_max
+    result.freed_voxels = count_freed_voxels(
+        perception.voxels, config.map, config.workspace, perception.frustum, _start_body(robot, config, q_start)
+    )
+    plan, grasps = proposal.plan, proposal.grasps
+    if plan is None:
+        if proposal.reachable:
+            result.outcome = "no_plan"
+        # With no candidates at all there is nothing for the map to have blocked,
+        # so neither question applies and both stay None.
+        if grasps:
+            with _timed(timings, "blocked_by_unknown"):
+                result.blocked_by_unknown = succeeds_with_unknown_free(
+                    perception, config, robot, q_start, grasps, proposal.planner_rng
+                )
+        # D1 counts a trial as false-blocked whenever the map rules out a plan that
+        # the true scene allows, including when it rules out every grasp pose.
+        if run_oracle and grasps:
+            with _timed(timings, "oracle"):
+                result.false_blocked = oracle_finds_plan(
+                    ground_truth, robot, config, rng, q_start, grasps, scene.target_body_id
+                )
+        return result
+
+    result.needed_grasp_exception = needs_grasp_exception(
+        proposal.transit_checker, proposal.approach_checker, plan.q_grasp
+    )
+    target = scene.target_body_id
+    failed: list[GraspCandidate] = []
+    for attempt in range(1, config.regrasp.max_attempts + 1):
+        plan = proposal.plan
+        result.false_free |= planned_paths_collide(ground_truth, plan, config.planner.edge_step, target)
+        with _timed(timings, "execution"):
+            execution = execute(
+                executor, plan, robot, proposal.approach_checker, config.regrasp.empty_width,
+                stop_on_failed_grasp=attempt < config.regrasp.max_attempts,
+            )
+        _record_attempt(result, attempt, execution)
+        # A collision has already decided the outcome, so nothing is left to retry for.
+        if not execution.stopped or execution.collided:
+            break
+
+        failed.append(plan.candidate)
+        with _timed(timings, "recovery"):
+            # Moving between places, so the transit grid: the fingers keep out of the target.
+            motions = return_to_start(executor, proposal.planner, proposal.transit_checker, q_start)
+        if motions is None:
+            result.retry_stopped_by = "no_way_home"
+            break
+        result.collided |= any(motion.collided for motion in motions)
+        result.grasp_attempts[-1] |= _target_disturbance(scene)
+        if result.collided:
+            break
+
+        # Later attempts draw from child streams, so the first attempt's draws stay
+        # what they are without regrasping.
+        (attempt_rng,) = rng.spawn(1)
+        with _timed(timings, "sense_and_map"):
+            perception = sense(scene, config, copy.deepcopy(sensing_rng))
+        if len(perception.target_points) == 0:
+            result.retry_stopped_by = "no_target"
+            break
+        proposal = propose_plan(
+            robot, config, perception, perception.frames[-1].arm_qpos, attempt_rng,
+            timings, result.plan_stats, failed,
+        )
+        if proposal.plan is None:
+            result.retry_stopped_by = "no_plan" if proposal.reachable else "no_grasp"
+            break
+
+    if result.collided:
+        result.outcome = "collision"
+    elif not result.grasp_succeeded:
+        result.outcome = "grasp_failed"
+    else:
+        result.outcome = "success"
+    return result
+
+
+def _record_attempt(result: TrialResult, attempt: int, execution: Execution) -> None:
+    result.attempts = attempt
+    result.collided |= execution.collided
+    result.grasp_succeeded = execution.succeeded
+    if execution.succeeded:
+        result.success_attempt = attempt
+    # The existing early-touch measurements stay those of the first attempt, so
+    # that they compare with runs without regrasping.
+    if attempt == 1:
+        result.touched_target_before_close = execution.touched_target_before_close
+        result.approach_corrections = execution.approach_corrections
+    result.grasp_attempts.append(
+        {
+            "detected_failure": execution.detected_failure,
+            "held_after_lift": execution.held_after_lift,
+            "succeeded": execution.succeeded,
+            "closed_width": execution.closed_width,
+            "lifted_width": execution.lifted_width,
+            "final_width": execution.final_width,
+            "collided": execution.collided,
+        }
+    )
+
+
+def _target_disturbance(scene) -> dict[str, float]:
+    """For evaluation only: how far a failed attempt left the target from where it stood."""
+    address = scene.model.joint(scene.model.body(scene.target_body_id).jntadr[0]).qposadr[0]
+    now, before = scene.data.qpos[address : address + 7], scene.initial_qpos[address : address + 7]
+    # The direction in the object's own frame that pointed up at the start, as it points now.
+    body_up = Rotation.from_quat(before[3:], scalar_first=True).inv().apply([0.0, 0.0, 1.0])
+    up_now = Rotation.from_quat(now[3:], scalar_first=True).apply(body_up)
+    return {
+        "target_moved": float(np.linalg.norm(now[:2] - before[:2])),
+        "target_tilt_degrees": float(np.degrees(np.arccos(np.clip(up_now[2], -1.0, 1.0)))),
+    }
+
+
+@dataclass
+class Proposal:
+    """What one look at the scene leads to: the checks, the grasps and, if one works, a plan."""
+
+    transit_checker: GridChecker
+    approach_checker: GridChecker
+    candidates: int
+    grasps: list[GraspCandidate]  # in the order to try them
+    reachable: list
+    planner: LazyPRM | None  # None without a reachable grasp
+    planner_rng: np.random.Generator | None  # the stream as planning found it
+    plan: GraspPlan | None
+
+
+def propose_plan(
+    robot: PandaModel,
+    config: StackConfig,
+    perception: Perception,
+    q_start: np.ndarray,
+    rng: np.random.Generator,
+    timings: dict[str, float],
+    stats: list[dict],
+    failed: list[GraspCandidate] = (),
+) -> Proposal:
+    """Grids, grasps without those close to a `failed` one, and the first plan that works."""
     with _timed(timings, "collision_grids"):
         grids = build_grids(perception, config, robot, q_start)
     transit_checker = _grid_checker(robot, grids.transit, config, "transit")
@@ -175,65 +330,27 @@ def run_trial(
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
         # In the order to try them: best first, or a baseline's own order.
-        proposed = propose_grasps(
-            perception.target_points, grasp_config, perception.camera_positions, rng
-        )
+        grasps = propose_grasps(perception.target_points, grasp_config, perception.camera_positions, rng)
+        candidates = len(grasps)
+        grasps = skip_near_failed(grasps, failed, config.regrasp)
         # Only the first few are planned, so the filter stops there instead of
         # solving IK for every candidate.
         reachable = reachable_grasps(
-            proposed, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
+            grasps, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
         )
-    result = TrialResult("no_grasp", candidates=len(proposed), reachable=len(reachable), timings=timings)
-    result.clamp_min_share, result.clamp_max_share = at_min, at_max
-    result.freed_voxels = count_freed_voxels(
-        perception.voxels, config.map, config.workspace, perception.frustum, _start_body(robot, config, q_start)
-    )
-    plan = None
-    planner_rng = None
+
+    planner = planner_rng = plan = None
     if reachable:
         # A copy of the stream as planning finds it, so that a replan can draw the
         # same samples without moving the trial's later draws.
         planner_rng = copy.deepcopy(rng)
         with _timed(timings, "planning"):
-            plan = _plan_on_map(
-                robot, config, grids, perception, transit_checker, approach_checker,
-                reachable, q_start, rng, result.plan_stats,
-            )
-    if plan is None:
-        if reachable:
-            result.outcome = "no_plan"
-        # With no candidates at all there is nothing for the map to have blocked,
-        # so neither question applies and both stay None.
-        if proposed:
-            with _timed(timings, "blocked_by_unknown"):
-                result.blocked_by_unknown = succeeds_with_unknown_free(
-                    perception, config, robot, q_start, proposed, planner_rng
-                )
-        # D1 counts a trial as false-blocked whenever the map rules out a plan that
-        # the true scene allows, including when it rules out every grasp pose.
-        if run_oracle and proposed:
-            with _timed(timings, "oracle"):
-                result.false_blocked = oracle_finds_plan(
-                    ground_truth, robot, config, rng, q_start, proposed, scene.target_body_id
-                )
-        return result
-
-    result.needed_grasp_exception = needs_grasp_exception(transit_checker, approach_checker, plan.q_grasp)
-    target = scene.target_body_id
-    result.false_free = planned_paths_collide(ground_truth, plan, config.planner.edge_step, target)
-    with _timed(timings, "execution"):
-        execution = execute(executor, plan, robot, approach_checker)
-        result.collided = execution.collided
-        result.touched_target_before_close = execution.touched_target_before_close
-        result.approach_corrections = execution.approach_corrections
-        result.grasp_succeeded = executor.grasp_succeeded(target, SUCCESS_LIFT)
-    if result.collided:
-        result.outcome = "collision"
-    elif not result.grasp_succeeded:
-        result.outcome = "grasp_failed"
-    else:
-        result.outcome = "success"
-    return result
+            planner = _build_planner(robot, config, transit_checker, rng)
+            setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
+            plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, stats)
+    return Proposal(
+        transit_checker, approach_checker, candidates, grasps, reachable, planner, planner_rng, plan
+    )
 
 
 def grasp_config_for(robot: PandaModel, config: StackConfig) -> GraspConfig:
@@ -383,10 +500,9 @@ def succeeds_with_unknown_free(
     if planner_rng is None or not reachable:
         return bool(reachable)
 
-    plan = _plan_on_map(
-        robot, free_config, grids, perception, transit_checker, approach_checker,
-        reachable, q_start, planner_rng, stats=[],
-    )
+    planner = _build_planner(robot, free_config, transit_checker, planner_rng)
+    setup = _map_setup(robot, free_config, grids, perception, transit_checker, approach_checker)
+    plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, stats=[])
     return plan is not None
 
 
@@ -431,15 +547,12 @@ def plan_first_feasible_grasp(
     return None
 
 
-def _plan_on_map(
-    robot, config, grids, perception, transit_checker, approach_checker, reachable, q_start, rng, stats
-) -> GraspPlan | None:
-    """Build the roadmap on the stack's map and plan the first grasp that works."""
+def _build_planner(robot, config, transit_checker, rng) -> LazyPRM:
+    """The roadmap on the stack's map."""
     sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
     planner = LazyPRM(robot.joint_limits, sampler, config.planner)
     planner.build(transit_checker)
-    setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
-    return plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, stats)
+    return planner
 
 
 def _map_setup(robot, config, grids, perception, transit_checker, approach_checker) -> PlanningSetup:
@@ -461,26 +574,54 @@ class Execution:
     collided: bool  # the robot touched something other than the target
     touched_target_before_close: bool
     approach_corrections: int
+    closed_width: float  # finger opening after closing, meters
+    lifted_width: float  # and after the lift
+    final_width: float  # and where the motion ended
+    detected_failure: str | None  # what the finger widths say, see detect_failed_grasp
+    held_after_lift: bool  # ground truth at the same moment, to score the detector
+    stopped: bool  # the failure ended the run after the lift, without the transfer
+    succeeded: bool  # ground truth: the target is still up in the hand at the end
 
 
 def execute(
-    executor: Executor, plan: GraspPlan, robot: PandaModel, approach_checker: ConfigurationChecker
+    executor: Executor,
+    plan: GraspPlan,
+    robot: PandaModel,
+    approach_checker: ConfigurationChecker,
+    empty_width: float,
+    stop_on_failed_grasp: bool = False,
 ) -> Execution:
-    """Run the plan in simulation."""
+    """Run the plan in simulation.
+
+    With `stop_on_failed_grasp`, a grasp the finger widths show as failed ends the
+    run after the lift, so that another attempt can follow.
+    """
+    target = executor.scene.target_body_id
     before_close = [executor.open_gripper(), executor.follow(plan.transit_path)]
     approach = guarded_approach(
         executor, robot, approach_checker, plan.candidate, plan.approach_path, plan.q_lift
     )
     before_close += approach.motions
-    from_close = [
-        executor.close_gripper(),
-        executor.follow(approach.lift_path),
-        executor.follow(plan.transfer_path),
-    ]
+    close = executor.close_gripper()
+    lift = executor.follow(approach.lift_path)
+    from_close = [close, lift]
+
+    detected_failure = detect_failed_grasp(close.finger_opening, lift.finger_opening, empty_width)
+    held_after_lift = executor.grasp_succeeded(target, SUCCESS_LIFT)
+    stopped = stop_on_failed_grasp and detected_failure is not None
+    if not stopped:
+        from_close.append(executor.follow(plan.transfer_path))
     return Execution(
         collided=any(step.collided for step in before_close + from_close),
         touched_target_before_close=any(step.touched_target for step in before_close),
         approach_corrections=approach.corrections,
+        closed_width=close.finger_opening,
+        lifted_width=lift.finger_opening,
+        final_width=from_close[-1].finger_opening,
+        detected_failure=detected_failure,
+        held_after_lift=held_after_lift,
+        stopped=stopped,
+        succeeded=not stopped and executor.grasp_succeeded(target, SUCCESS_LIFT),
     )
 
 
