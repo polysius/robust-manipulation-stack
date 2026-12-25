@@ -72,7 +72,8 @@ def build_collision_grid(
 
     `robot_free_spheres` is (centers (S, 3), radii (S,)) of the padded robot at
     the start state. `finger_free_mask` is a voxel mask that only the finger
-    links may enter, from `target_shadow_mask` or `transfer_free_mask`.
+    links may enter: the target's region from `transfer_free_mask`, plus all
+    unknown voxels with `fingers_enter_unknown`.
     """
     blocked = voxels.states == VoxelState.OCCUPIED
     blocked |= _blocking_unknown(voxels, map_config, workspace_config, camera_frustum)
