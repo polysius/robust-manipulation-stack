@@ -1,0 +1,57 @@
+"""Interval estimates for the evaluation (D3's decision rule).
+
+Success rates get Wilson intervals, which stay inside [0, 1] and behave at
+small counts where the normal approximation does not. Medians and spreads get
+percentile bootstrap intervals, because their sampling distributions have no
+simple closed form.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+
+Z_95 = 1.959964  # standard normal quantile for a two-sided 95% interval
+
+
+def wilson_interval(successes: int, trials: int, z: float = Z_95) -> tuple[float, float]:
+    """The Wilson score interval for a binomial rate; (0, 1) when there are no trials."""
+    if trials == 0:
+        return 0.0, 1.0
+    rate = successes / trials
+    denominator = 1 + z**2 / trials
+    center = (rate + z**2 / (2 * trials)) / denominator
+    half_width = z * np.sqrt(rate * (1 - rate) / trials + z**2 / (4 * trials**2)) / denominator
+    return float(max(0.0, center - half_width)), float(min(1.0, center + half_width))
+
+
+def bootstrap_interval(
+    first: np.ndarray,
+    second: np.ndarray,
+    statistic: Callable[[np.ndarray, np.ndarray], float],
+    rng: np.random.Generator,
+    resamples: int = 10_000,
+    level: float = 0.95,
+) -> tuple[float, float]:
+    """Percentile interval of statistic(first, second), resampling each group on its own."""
+    first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+    values = np.empty(resamples)
+    for index in range(resamples):
+        values[index] = statistic(
+            rng.choice(first, size=len(first)), rng.choice(second, size=len(second))
+        )
+    tail = (1 - level) / 2 * 100
+    low, high = np.percentile(values, [tail, 100 - tail])
+    return float(low), float(high)
+
+
+def median_difference(first: np.ndarray, second: np.ndarray) -> float:
+    return float(np.median(first) - np.median(second))
+
+
+def iqr_ratio(first: np.ndarray, second: np.ndarray) -> float:
+    """Interquartile range of first over that of second; infinite when second has none."""
+    spread_first = np.subtract(*np.percentile(first, [75, 25]))
+    spread_second = np.subtract(*np.percentile(second, [75, 25]))
+    return float(spread_first / spread_second) if spread_second > 0 else float("inf")
