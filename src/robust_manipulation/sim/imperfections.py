@@ -61,13 +61,20 @@ class Imperfections:
 
 
 def imperfection_stream(rng: np.random.Generator) -> np.random.Generator:
-    """A child stream of a trial's `rng` that leaves the trial's other draws alone.
+    """The stream the imperfections are drawn from, see child_stream."""
+    return child_stream(rng, _STREAM_KEY)
+
+
+def child_stream(rng: np.random.Generator, key: int) -> np.random.Generator:
+    """A child stream of a trial's `rng`, named by `key`, that leaves the trial's other draws alone.
 
     `rng.spawn` would count as a child, and the extra cameras and later grasp
-    attempts would then get other streams than without imperfections.
+    attempts would then get other streams than without this one. The child
+    depends only on the seed, not on what `rng` has drawn so far, so asking
+    again gives the same values.
     """
     seed = rng.bit_generator.seed_seq
-    child = np.random.SeedSequence(seed.entropy, spawn_key=(*seed.spawn_key, _STREAM_KEY))
+    child = np.random.SeedSequence(seed.entropy, spawn_key=(*seed.spawn_key, key))
     return np.random.default_rng(child)
 
 
