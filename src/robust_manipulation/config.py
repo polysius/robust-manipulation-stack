@@ -114,6 +114,10 @@ class GraspConfig:
     num_depths: int = 3
     num_approach_tilts: int = 3
     pregrasp_distance: float = 0.10
+    # How grasps are proposed: "ranked" (sampled around the principal axes, best
+    # first), or for evaluation "unranked" (the same candidates in random order)
+    # or "centroid" (the naive single grasp).
+    strategy: str = "ranked"
 
 
 @dataclass

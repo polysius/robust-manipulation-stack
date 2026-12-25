@@ -36,8 +36,7 @@ from robust_manipulation.data import (
 from robust_manipulation.evaluation.oracle import GroundTruthChecker, path_collides
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
 from robust_manipulation.grasping.filtering import reachable_grasps
-from robust_manipulation.grasping.pca_grasps import generate_candidates
-from robust_manipulation.grasping.scoring import rank_candidates
+from robust_manipulation.grasping.proposal import propose_grasps
 from robust_manipulation.grasping.segmentation import target_points_from_labels
 from robust_manipulation.guarded_approach import guarded_approach
 from robust_manipulation.mapping import (
@@ -172,16 +171,16 @@ def run_trial(
 
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
-        candidates = generate_candidates(
-            perception.target_points, grasp_config, perception.camera_positions
+        # In the order to try them.
+        ranked = propose_grasps(
+            perception.target_points, grasp_config, perception.camera_positions, rng
         )
-        ranked = rank_candidates(candidates, perception.target_points, rng, config=grasp_config)
         # Only the first few are planned, so the filter stops there instead of
         # solving IK for every candidate.
         reachable = reachable_grasps(
             ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
         )
-    result = TrialResult("no_grasp", candidates=len(candidates), reachable=len(reachable), timings=timings)
+    result = TrialResult("no_grasp", candidates=len(ranked), reachable=len(reachable), timings=timings)
     result.clamp_min_share, result.clamp_max_share = at_min, at_max
     result.freed_voxels = count_freed_voxels(
         perception.voxels, config.map, config.workspace, perception.frustum, _start_body(robot, config, q_start)

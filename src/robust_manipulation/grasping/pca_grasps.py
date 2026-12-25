@@ -122,6 +122,51 @@ def generate_candidates(
     return candidates
 
 
+def centroid_grasps(points: np.ndarray, config: GraspConfig) -> list[GraspCandidate]:
+    """The naive baseline: one top-down grasp at the centroid of the seen points.
+
+    This is the centroid grasp as published systems use it: hand over the middle
+    of the segmented cloud, pointing down, fingers aligned by PCA of the points
+    projected onto the table (for example arXiv 2207.10106 and 1710.01439). It
+    closes across the narrower principal axis, or the other one if only that
+    fits the hand. It has none of the generator's help: no hidden-side padding,
+    no re-centering on the closing extent and no other poses.
+
+    The TCP goes to the centroid, or as close to it as the palm and the table
+    allow. The list holds that grasp twice, with the fingers swapped, because a
+    parallel gripper cannot tell the two apart and IK may reach only one. It is
+    empty when the object is wider than the hand along both axes.
+    """
+    if len(points) < 3:
+        return []
+    cloud = voxel_downsample(points, config.downsample_voxel)
+    centroid = cloud.mean(axis=0)
+    major = principal_frame(cloud * [1.0, 1.0, 0.0], config.downsample_voxel).axes[:, 0]
+    axes = _axis_pair(np.arctan2(major[1], major[0]))
+
+    for closing in sorted(axes, key=lambda axis: _extent(cloud, axis)[1]):
+        width = _extent(cloud, closing)[1]
+        if width + WIDTH_MARGIN <= config.max_opening:
+            break
+    else:
+        return []
+
+    candidates = []
+    for direction in (closing, -closing):
+        rotation = _tcp_rotation(approach=DOWN, closing=direction)
+        positions = _insertion_positions(cloud, centroid, rotation, config)
+        if positions:
+            candidates.append(
+                GraspCandidate(
+                    position=positions[-1],  # the deepest: nearest the centroid
+                    rotation=rotation,
+                    width=float(width),
+                    pregrasp_distance=config.pregrasp_distance,
+                )
+            )
+    return candidates
+
+
 def _side_heights(top: float) -> list[float]:
     """TCP heights for side grasps: mid-height, and higher up on tall objects.
 
