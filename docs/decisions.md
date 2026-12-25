@@ -404,6 +404,25 @@ The free-space column comes from the third evaluation, before the approach fix, 
 
 **No collision, which says less than it sounds.** None of the 110 trials collided and no planned path collided in ground truth. A replay found 16 executed trials whose approach or lift D2's own grid would have rejected, so 16 trials actually used the loosening: 10 succeeded, 6 failed the grasp. Zero collisions in 16 still allows a true rate up to about 19%. These are also the seeds the loosening was diagnosed on, not held-out ones.
 
+## Baselines for the grasp module
+
+The target spec in `docs/reframe.md` reports against a centroid-grasp baseline, with one ablation per module; the map and the planner had theirs, the grasp module none. Two variants now give it one (commit b2ccc4f, `GraspConfig.strategy`, off by default):
+- **`grasp-centroid`:** the naive grasp published systems use as a baseline: one top-down grasp at the centroid of the seen points, closing across the narrower principal axis of the points projected onto the table, at the deepest height the palm allows. No other poses, no padding for the hidden side, no re-centering, no ranking.
+- **`grasp-unranked`:** the stack's own candidates in random order. The ranking still runs, so the trial draws the same random numbers, and a child stream sets the order.
+
+Same 110 seeds as the third evaluation, without the oracle, against its D2 rows (`results/grasp-baselines/`):
+
+| Scenes | Stack | Centroid | Unranked |
+|---|---|---|---|
+| beside (50) | 20 (28% to 54%) | 11 (13% to 35%) | 18 (24% to 50%) |
+| hidden (30) | 21 (52% to 83%) | 11 (22% to 54%) | 16 (36% to 70%) |
+| open (30) | 24 (63% to 90%) | 13 (27% to 61%) | 22 (56% to 86%) |
+| All (110) | 65 (50% to 68%) | 35 (24% to 41%) | 56 (42% to 60%) |
+
+No variant collided.
+
+**The grasp module matters; its ranking is not yet shown to.** The centroid grasp lost 31 seeds and gained 1 (exact McNemar p below 0.0001), worse in every scene type. Its losses are mostly no grasp at all: 58 of 110 trials, where the one pose fails IK or the map's check. In the open scenes, 22 of the 26 poses tried were blocked at the grasp pose, 15 of them by links other than the fingers, and 4 at the pre-grasp. Letting it fall back to shallower heights, as the stack's generator does, raises it from 35 to 43 of 110, so the single height explains a part of the gap and the rest of the generator the larger part. Unranked lost 14 and gained 5 (p of about 0.06). The direction favors ranking, mostly through failed grasps in hidden scenes (33 against 24 overall), but at this sample size it is not established.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
