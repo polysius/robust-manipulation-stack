@@ -16,6 +16,7 @@ def make_frame(points, camera_position=CAMERA):
     return SensorFrame(
         depth=np.zeros((1, 1), np.float32),
         body_ids=np.zeros((1, 1), np.int32),
+        robot_mask=np.zeros((1, 1), bool),
         intrinsics=CameraIntrinsics(1, 1, 1.0, 1.0, 0.0, 0.0),
         camera_position=camera_position,
         camera_rotation=np.eye(3),
