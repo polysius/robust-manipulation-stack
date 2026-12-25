@@ -241,3 +241,27 @@ def test_transfer_mask_adds_the_targets_old_voxels_to_the_shadow():
     old_target = tuple(voxels.indices_of(points[:1]).T)
     assert mask[old_target].all() and not shadow[old_target].any()
     assert np.all(mask[shadow])
+
+
+def test_with_two_cameras_the_shadow_keeps_only_what_the_target_hides_from_both():
+    from types import SimpleNamespace
+
+    from robust_manipulation.config import StackConfig
+    from robust_manipulation.pipeline import _target_shadow
+
+    voxels, points = shadow_scene()
+    behind_for_first_camera = (17, 20, 20)
+    out_of_reach = replace(make_side_frustum(), max_range=1.0)
+
+    def shadow_with(second_camera):
+        # The second camera does not see the target, so whatever it cannot see
+        # behind the target, something else hides from it.
+        perception = SimpleNamespace(
+            voxels=voxels,
+            frustum=FrustumUnion((make_frustum(), second_camera)),
+            view_target_points=[points, np.zeros((0, 3))],
+        )
+        return _target_shadow(perception, StackConfig())
+
+    assert shadow_with(out_of_reach)[behind_for_first_camera]
+    assert not shadow_with(make_side_frustum())[behind_for_first_camera]

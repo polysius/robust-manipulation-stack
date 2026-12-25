@@ -309,17 +309,25 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
 
 
 def _target_shadow(perception: Perception, config: StackConfig) -> np.ndarray:
-    """The unknown voxels behind the target as seen from any of the cameras.
+    """D2's "target's own shadow": unknown voxels that the target hides from every
+    camera that could see them.
 
-    This is still D2's "target's own shadow": each camera adds only the voxels
-    behind the target's points along its own rays, up to the gripper's opening,
-    and only voxels that no camera observed stay unknown. The bound is per ray,
-    though, so a camera looking past the target at a neighbor that no camera has
-    seen frees the near part of that neighbor for the fingers.
+    A voxel behind the target for one camera but in view of another camera,
+    and not behind the target from there, is hidden from that camera by
+    something else, such as the neighbor it may belong to. It stays blocked.
+    With one camera this is that camera's shadow, as before.
     """
-    shadow = np.zeros(perception.voxels.shape, dtype=bool)
-    for frustum, points in zip(perception.frustum.frustums, perception.view_target_points):
-        shadow |= target_shadow_mask(perception.voxels, points, frustum.position, config.grasp.max_opening)
+    voxels = perception.voxels
+    behind_target = [
+        target_shadow_mask(voxels, points, frustum.position, config.grasp.max_opening)
+        for frustum, points in zip(perception.frustum.frustums, perception.view_target_points)
+    ]
+    shadow = np.logical_or.reduce(behind_target)
+    candidates = np.argwhere(shadow)
+    centers = voxels.centers_of(candidates)
+    for frustum, behind in zip(perception.frustum.frustums, behind_target):
+        hidden_by_something_else = frustum.contains(centers) & ~behind[tuple(candidates.T)]
+        shadow[tuple(candidates[hidden_by_something_else].T)] = False
     return shadow
 
 
