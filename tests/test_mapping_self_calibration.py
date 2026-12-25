@@ -3,7 +3,12 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from robust_manipulation.config import StackConfig
-from robust_manipulation.mapping.self_calibration import Surface, calibrate_frames, solve_correction
+from robust_manipulation.mapping.self_calibration import (
+    CalibrationPrior,
+    Surface,
+    calibrate_frames,
+    solve_correction,
+)
 from robust_manipulation.sim.camera import DepthCamera, ExtrinsicError
 from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
 
@@ -23,6 +28,73 @@ def _tilted_table(rng, degrees):
     offsets[:, 2] = rng.normal(0.0, 0.001, len(offsets))
     tilt = Rotation.from_euler("y", degrees, degrees=True).as_matrix()
     return offsets @ tilt.T + center
+
+
+def _box_surface(rng, center, half_size):
+    """Samples over the faces of an upright box, with their outward normals."""
+    points, normals = [], []
+    for axis in range(3):
+        for side in (-1.0, 1.0):
+            face = rng.uniform(-1.0, 1.0, (4000, 3)) * half_size
+            face[:, axis] = side * half_size[axis]
+            points.append(face + center)
+            normals.append(np.tile(side * np.eye(3)[axis], (len(face), 1)))
+    return Surface(np.vstack(points), np.vstack(normals))
+
+
+def _robot_base(rng):
+    """A stand-in for the links the camera sees, far from the objects.
+
+    Two boxes to the sides, so that the camera sees a side face in each direction.
+    """
+    half_size = np.array([0.08, 0.08, 0.2])
+    boxes = [_box_surface(rng, np.array([0.0, y, 0.2]), half_size) for y in (-0.15, 0.15)]
+    return Surface(
+        np.vstack([b.points for b in boxes]), np.vstack([b.normals for b in boxes])
+    )
+
+
+def _seen(surface, rng):
+    """Noisy points on the faces of `surface` that the camera can see."""
+    facing = np.sum(surface.normals * (CAMERA - surface.points), axis=1) > 0
+    points = surface.points[facing]
+    return points + rng.normal(0.0, 0.0005, points.shape)
+
+
+def _worst_grid_motion(rotation, translation):
+    moved = WORKSPACE_GRID @ rotation.T + translation
+    return np.linalg.norm(moved - WORKSPACE_GRID, axis=1).max()
+
+
+PRIOR = CalibrationPrior(position_sigma=0.005, rotation_sigma_degrees=0.5, surface_sigma=0.001)
+
+
+def test_a_model_turned_against_the_robot_does_not_drag_the_camera_with_it():
+    rng = np.random.default_rng(0)
+    base = _robot_base(rng)
+    table = _tilted_table(rng, degrees=0.0)
+    # The camera pose is right, and the model is a degree off in yaw.
+    turn = Rotation.from_euler("z", 1.0, degrees=True).as_matrix()
+    model = Surface(base.points @ turn.T, base.normals @ turn.T)
+    seen = _seen(base, rng)
+
+    trusting = solve_correction(table, seen, model, CAMERA)
+    weighed = solve_correction(table, seen, model, CAMERA, PRIOR)
+
+    assert _worst_grid_motion(*trusting) > 0.008
+    assert _worst_grid_motion(*weighed) < 0.004
+
+
+def test_the_prior_still_lets_a_calibration_error_be_corrected():
+    rng = np.random.default_rng(0)
+    model = _robot_base(rng)
+    table = _tilted_table(rng, degrees=0.0)
+    seen = _seen(model, rng)
+    error = np.array([0.006, -0.005, 0.004])
+
+    rotation, translation = solve_correction(table + error, seen + error, model, CAMERA + error, PRIOR)
+
+    assert _worst_grid_motion(rotation, translation + rotation @ error) < 0.003
 
 
 def _is_identity(rotation, translation):

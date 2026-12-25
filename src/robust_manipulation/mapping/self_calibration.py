@@ -7,6 +7,14 @@ without ground truth: its table top is flat at a known height, and its robot has
 a known shape (the URDF) at the joint angles the encoders report. Rigid ICP
 moves the camera so that what it sees of both lies on what is known. The table
 fixes height, roll and pitch; the robot fixes the rest.
+
+Plain ICP trusts the robot model completely. The camera sees only the links by
+the base, which are close to surfaces of revolution about the first joint, so
+yaw barely changes how well they fit, and the table says nothing about it. A
+model that is off by a millimeter or two then turns the camera by a degree,
+which is a centimeter at the objects. With a `CalibrationPrior` the fit is a
+maximum a posteriori one instead: it also weighs how large calibration error is,
+and takes a yaw the cell cannot measure from there.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ import trimesh
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from robust_manipulation.config import WorkspaceConfig
+from robust_manipulation.config import CameraConfig, WorkspaceConfig
 from robust_manipulation.data import SensorFrame
 from robust_manipulation.grasping.cloud import voxel_downsample
 from robust_manipulation.mapping.rigid import moved, normals_toward, point_to_plane_step
@@ -58,6 +66,28 @@ class Surface:
     normals: np.ndarray  # (N, 3)
 
 
+@dataclass(frozen=True)
+class CalibrationPrior:
+    """What the fit assumes before it looks at anything.
+
+    The first two are the calibration error to expect, per axis, with the
+    camera turning about its own center. `surface_sigma` is how far the table
+    and the robot model may be from the real ones.
+    """
+
+    position_sigma: float  # meters
+    rotation_sigma_degrees: float
+    surface_sigma: float  # meters
+
+    @classmethod
+    def from_config(cls, camera: CameraConfig) -> CalibrationPrior:
+        return cls(
+            camera.extrinsic_position_sigma,
+            camera.extrinsic_rotation_sigma_degrees,
+            camera.self_calibration_surface_sigma,
+        )
+
+
 def calibrate_frames(
     frames: list[SensorFrame], scene: Scene, workspace: WorkspaceConfig
 ) -> list[SensorFrame]:
@@ -66,11 +96,14 @@ def calibrate_frames(
     robot = robot_surface(
         scene.model, scene.robot_body_ids, frames[0].arm_qpos, finger_qpos, scene.imperfections
     )
+    camera = scene.config.camera
+    prior = CalibrationPrior.from_config(camera) if camera.self_calibration_prior else None
     rotation, translation = solve_correction(
         table_points(frames, workspace),
         robot_points(frames, scene.robot_body_ids),
         robot,
         frames[0].camera_position,
+        prior,
     )
     return [moved(frame, rotation, translation) for frame in frames]
 
@@ -177,12 +210,17 @@ def within_hulls(
 
 
 def solve_correction(
-    table: np.ndarray, robot: np.ndarray, surface: Surface, viewpoint: np.ndarray
+    table: np.ndarray,
+    robot: np.ndarray,
+    surface: Surface,
+    viewpoint: np.ndarray,
+    prior: CalibrationPrior | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The rigid motion (rotation, translation) that lays what was seen onto what is known.
 
     `table` and `robot` are world points by the believed pose, seen from
-    `viewpoint`. Point-to-plane ICP against the plane z = 0 and `surface`.
+    `viewpoint`. Point-to-plane ICP against the plane z = 0 and `surface`, taking
+    both at their word unless there is a `prior`.
     Returns the identity when too little of either is in view or the answer is
     implausible.
     """
@@ -223,9 +261,20 @@ def solve_correction(
             if not matched.any():
                 return identity
 
-            step_rotation, step_translation = point_to_plane_step(
-                placed[matched], matches[matched], normals[matched]
-            )
+            if prior is None:
+                step_rotation, step_translation = point_to_plane_step(
+                    placed[matched], matches[matched], normals[matched]
+                )
+            else:
+                step_rotation, step_translation = _step_with_prior(
+                    placed,
+                    matches,
+                    normals,
+                    parts=(matched & is_table, matched & ~is_table),
+                    viewpoint=viewpoint,
+                    so_far=(rotation, translation),
+                    prior=prior,
+                )
             rotation = step_rotation @ rotation
             translation = step_rotation @ translation + step_translation
 
@@ -234,6 +283,50 @@ def solve_correction(
     if shift > _MAX_SHIFT or turn > _MAX_TURN_DEGREES:
         return identity
     return rotation, translation
+
+
+def _step_with_prior(
+    points: np.ndarray,
+    matches: np.ndarray,
+    normals: np.ndarray,
+    parts: tuple[np.ndarray, ...],
+    viewpoint: np.ndarray,
+    so_far: tuple[np.ndarray, np.ndarray],
+    prior: CalibrationPrior,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One Gauss-Newton step of the maximum a posteriori fit, as (rotation, translation).
+
+    The unknowns are a turn about the camera center and a shift of it, which is
+    how calibration error is made up. The prior pulls the correction `so_far`
+    back toward zero.
+
+    Each of `parts` (masks: table, robot) counts as one measurement of accuracy
+    `surface_sigma`, its mean over the points. A wrong model puts the same error
+    into thousands of neighboring points, so they are not thousands of
+    independent measurements.
+    """
+    turn_sigma = np.radians(prior.rotation_sigma_degrees)
+    sigmas = np.array([turn_sigma] * 3 + [prior.position_sigma] * 3)
+    precision = np.diag(np.maximum(sigmas, 1e-9) ** -2)  # zero means no correction
+    rotation_so_far, translation_so_far = so_far
+    camera = rotation_so_far @ viewpoint + translation_so_far  # its center, corrected
+    turned = Rotation.from_matrix(rotation_so_far).as_rotvec()
+    correction = np.concatenate([turned, camera - viewpoint])
+
+    information = precision.copy()
+    pull = -precision @ correction
+    for part in parts:
+        if not part.any():
+            continue
+        jacobian = np.hstack([np.cross(points[part] - camera, normals[part]), normals[part]])
+        residual = np.sum((matches[part] - points[part]) * normals[part], axis=1)
+        weight = 1.0 / (len(residual) * prior.surface_sigma**2)
+        information += weight * jacobian.T @ jacobian
+        pull += weight * jacobian.T @ residual
+
+    step = np.linalg.solve(information, pull)
+    rotation = Rotation.from_rotvec(step[:3]).as_matrix()
+    return rotation, step[3:] + camera - rotation @ camera
 
 
 def _cloud_normals(points: np.ndarray, viewpoint: np.ndarray) -> np.ndarray:
