@@ -413,7 +413,7 @@ The free-space column comes from the third evaluation, before the approach fix, 
 
 These seeds are easier than 0 to 49 for every policy. The loosening gained seeds 106, 117 and 141 and lost none. In 13 executed trials its run differed from D2's, in outcome or in the planner's collision checks, so at most 13 used it, and none collided.
 
-Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 29 trials used the loosening, and zero collisions in 29 still allows a rate up to about 12%. My read: the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
+Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 29 trials used the loosening, and zero collisions in 29 still allows a rate up to about 12%. Taken together, the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
 
 ## Baselines for the grasp module
 
