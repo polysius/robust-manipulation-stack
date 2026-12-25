@@ -1,0 +1,524 @@
+# Decisions
+
+Answers to the four open questions from the README. D1 and D2 decide how the occupancy map talks to the PRM planner. D3 decides what the planner's sampler is, and D4 what the evaluation runs on.
+
+Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed". The sampler study changed when D3's end-biased samples are drawn, which also awaits review.
+
+### Waiting on the owner
+
+What the evaluations settled, and what they leave for the owner to decide. Each item names the section with the evidence.
+
+- **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
+- **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
+- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
+- **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
+- **Decide:** whether to turn on camera self-calibration by default. It cuts the pose error against the robot about tenfold and early touches by about four fifths, and over 230 scenes, half of them held out, it gains 30 and loses 12 against the default (p below 0.01), with no collisions. The simulation flatters it, since the robot model is exactly what the camera renders. The data favor turning it on ("Correcting each camera against the table and the robot").
+- **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
+
+Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
+
+## D1. The planner uses a thresholded three-state map. A risk-aware version waits for evidence
+
+Answers open question 1: does the planner use the map's occupancy probabilities, or a thresholded map?
+
+### Decision
+
+The map never thresholds. It hands the planner each voxel's occupancy probability and an unknown flag, as term 2 asks. The planner decides what to do with them, so the choice below can change without touching the map.
+
+**v1, thresholded (build this).** Each voxel is in one of three states. It is occupied if its probability is at least 0.5 (log-odds at least 0, the test OctoMap's `isNodeOccupied` uses), unknown if no sensor ray has reached it, and free otherwise. Occupied voxels block, and unknown voxels follow D2. Every link's collision geometry gets a fixed padding of one or two voxels, so the arm keeps a margin from everything the map marks as occupied. Collision checking is lazy (term 10): after each map update, the planner rechecks only the edges on the path it is about to use.
+
+v1 is the baseline for how the map feeds the planner. The sampler and grasp baselines named in the reframe (uniform PRM, centroid grasp) are separate.
+
+**v2, risk-aware edges (build only if v1's data asks for it).** Build v2 only if v1's collisions in simulation cluster in voxels with thin evidence, such as space seen free once or twice. Two forms are worth trying. In the simple one, each swept voxel adds its log-odds above the clamping floor, so well-observed free space costs nothing. In the stronger one, each log-odds level is mapped to a probability fitted against ground-truth occupancy in simulation, which makes it a calibrated number. Either way:
+
+- Search on per-edge scores, and keep the search lazy: edge length is a valid lower bound on the weighted cost, and edge scores are cached per map revision.
+- Before a path is reported or compared with another, rescore it over the union of voxels the whole path sweeps. Per-edge sums count the arm's volume at every roadmap node twice, so the same route would score worse on a denser roadmap.
+- Call it risk-aware, not chance-constrained. Even calibrated per-voxel numbers only combine into a path probability under the independence assumption, and a weighted sum of length and risk finds only the paths on the convex part of the length-versus-risk curve, so it cannot promise the best path under a given risk bound.
+
+### Why not go straight to chance constraints (reading B)
+
+OctoMap's values count evidence. They are not calibrated collision probabilities. Clamping exists so the map can still change, and it sets a floor. With OctoMap's defaults, a voxel seen free five times reaches the clamping minimum of 0.1192, and more misses keep it there. Under term 1's formula (one minus the product of the swept voxels' free probabilities), that floor alone makes well-observed free space look dangerous:
+
+| Free space swept | Voxel size | Voxels | Edge risk |
+|---|---|---|---|
+| 10 cm cube | 5 cm | 8 | 0.64 |
+| 10 cm cube | 2 cm | 125 | 1.00 |
+| 10 cm cube | 1 cm | 1000 | 1.00 |
+
+Every edge an arm link sweeps would score close to certain collision. Treating floor voxels as risk zero does not fix it. It moves the problem to voxels seen free only one to four times, which sit at 0.40, 0.31, 0.23 and 0.165: eight voxels at 0.165 already give risk 0.76. Unknown voxels at the 0.5 prior are worse still. A real probability needs the calibration step described under v2, and that can only be fitted once v1 runs in simulation.
+
+### Why not commit to v2 now
+
+In a static scene, five observations drive a voxel to a clamp. A noise-free simulated camera that integrates five or more frames produces a map that is free at the floor and occupied at the cap, with almost nothing in between. On such a map v2 behaves like v1, and the comparison shows nothing. Whether the map holds enough in-between voxels to matter is a number to measure, not to assume.
+
+With a threshold, the unknown-space policy in D2 is the planner's main defense against what it cannot see, so D2 carries most of the robustness.
+
+### Failure modes of v1, and their bounds
+
+- **Thin evidence reads as free.** A voxel with one hit and three misses has log-odds -0.37 and counts as free, so a thin object seen only a few times can vanish. Padding helps only when part of the object reads occupied. The threshold sweep below measures how often this happens.
+- **Ghosts.** A voxel at the occupied cap needs nine misses to read free again. After a pick, the object's old location stays occupied for nine scans. Clear that region when the object is attached to the gripper, and re-sense before each execution.
+
+### What to measure
+
+In simulation, check every executed path against ground-truth geometry:
+
+- false-free plans (the arm collides) and false-blocked plans (no path found when a ground-truth-free path exists)
+- both of those with the occupancy threshold set to 0.3, 0.5 and 0.7
+- the share of observed voxels sitting at a clamp after a fixed number of frames
+
+Use a fixed frame count and a depth-noise model in the simulated camera. Without noise the map is all-or-nothing and the threshold sweep and any v2 comparison are empty. If success barely moves with the threshold, the probabilities carried nothing the planner needed.
+
+## D2. Unknown space is occupied, with rules for the robot, the cell and the grasp
+
+Answers open question 3: should unknown space be treated as free or as occupied?
+
+### Decision
+
+Unknown voxels block. Two rules decide what counts as unknown or blocked in the first place, and one exception lets the grasp happen.
+
+**Robot filter.** Remove the robot's own points from each depth image before it goes into the map, using the joint state at the moment the image was taken. Sense from a pose where the arm is out of the camera's view when the task allows it, so the arm does not shadow the table. The start state of every query is valid by definition, and the robot's padded body at that state counts as free.
+
+**Static cell model.** The map covers a workspace box around the robot's reach. A static model of the cell (table, walls, mounting) is always occupied, and it wins over every exception below. Space outside the camera's view, such as the volume near the base and above the frustum, is free unless the cell model says otherwise. This rests on one assumption the evaluation has to respect: the camera sees the whole table, and clutter only sits on the table. By the same assumption, unknown space outside the table's column (the volume above its footprint) is free, which covers the space the robot's base hides from the camera. That sentence was added during integration and awaits the owner's review (see "What the first integration changed").
+
+**Grasp exception.** A single depth view sees only the camera-facing side of the target, so a side grasp puts one finger in the target's own occlusion shadow. For the finger links only, unknown voxels in that shadow count as free: the voxels along camera rays behind the target's points, up to the gripper's maximum opening along each ray. Nothing else is freed. The hidden backs of neighboring objects and the table behind the target still block. The exception holds through approach and closing, and the fingers may touch the target's own voxels while they close. Once the fingers close, the target is attached to the gripper as a collision object. Until the next scan updates them, the target's old voxels and its shadow are ignored in checks against the fingers and the attached target, so retreat and lift do not start in collision.
+
+**When unknown space blocks every path or grasp**, the answer is another view, not switching unknown to free. Until a second view exists, log the attempt as a failure caused by unknown space.
+
+The policy, both rules and the exception are configuration switches (`unknown: occupied | free`, plus one on/off flag each for the robot filter, the cell model and the grasp exception), so evaluation can ablate them. Nav2 exposes its unknown-space handling as named parameters in the same way, such as `inflate_unknown` (reframe, neighboring fields).
+
+### Why not free
+
+On a tabletop, unknown space is mostly the occlusion shadow behind objects, which is where hidden clutter sits. A 20 cm object seen by a camera 0.8 m above the table and 0.9 m away horizontally casts a 0.30 m shadow (`L = h·D / (H - h)`). Treating that space as free lets the planner route the arm through what the camera never saw. A collision there is the failure this stack exists to prevent.
+
+Unknown-as-free is also the default a standard pipeline gets without deciding. OctoMap stores unknown space as missing nodes. FCL's octree collision check descends only into nodes that exist. With cost tracking on, it also visits missing nodes, but only to record a cost, never to report a collision. Unknown voxels never collide unless the stack adds them on purpose.
+
+### Why not occupied with no rules
+
+Each rule above prevents a failure that would look like a planner or grasp bug instead of a map policy. Without the robot filter, the start state can sit in the arm's own shadow and every query fails at its first node. Without the cell model, the camera's blind spots block the elbow and shoulder. Without the grasp exception, side grasps never pass the collision check, and grasps get narrowed to top-down ones without anyone deciding that. Without attaching the target, retreat fails.
+
+### What to measure
+
+- Success rate and ground-truth collisions for unknown as free, unknown as occupied, and unknown as occupied with the rules.
+- How often unknown space alone causes "no path" or "no grasp", and how often each rule and the exception are used.
+- Contact with anything other than the target, and contact with the target before the fingers close.
+
+The randomized scenes must hide obstacles behind taller objects on purpose. Without such scenes, unknown-as-free looks as good as the others and the comparison means nothing.
+
+## D3. "Stratified" means the sampler, in the arm's joint space
+
+Answers open question 2: does "stratified" mean the sampler (cell-based sampling) or contact modes (a stratified configuration space)?
+
+### Decision
+
+"Stratified" names how the PRM draws samples, not a contact-mode planner. The planner is one PRM in the arm's joint space, with each joint scaled to [0, 1] by its limits, and a sampler that plugs in:
+
+- **uniform**, the default and the baseline;
+- **cell-based**, as Geraerts and Overmars describe it (term 8): one random sample in the whole space, then one sample per cell after halving every joint, then again after halving each cell, with the cells at each level visited in random order so any prefix of the samples stays spread out;
+- **scrambled Halton**, with a new scramble seed per trial so a failure is not the same deterministic one every run.
+
+Every sampler runs under the same policy: nodes are checked when drawn, edges lazily (term 10). Budgets count collision checks, not seconds, so results do not depend on machine load.
+
+On top of any sampler, a fixed share of samples (start at a quarter) is drawn near each query's start and goal, Gaussian around those configurations, for the narrow passages that even coverage misses (term 9). For the approach query that is the pre-grasp end, for the transfer query the post-lift start. These samples are drawn again for every query, since the pre-grasp changes with every grasp fallback and the map with every scan. The share is reported as its own ablation. *Changed after the sampler study, for the owner to confirm:* they are now drawn only when the roadmap has no route without them (see "D3's sampler study").
+
+Cells live in joint space, not in the workspace. Geraerts and Overmars split the 3D workspace because their free-flying bodies have their position in it. For an arm, a workspace cell is only reachable through inverse kinematics, and spreading the hand's position does not spread the roadmap.
+
+### What the owner meant
+
+The repository cannot settle it. "Stratified" sits next to "PRM", a planner defined by how it samples, and nothing in the description mentions contact, transit, transfer, regrasping or a mode search. But in manipulation, "stratified" on its own does name contact strata (term 11), and the README's "(cell-based)" came from the reframe's rewrite, not from the original sentence. The evidence leans toward the sampler. The next paragraph is why the answer would be the same either way.
+
+### Why not contact modes (reading C)
+
+D2 already gives pick-and-place its modes: approach (transit), closing under the grasp exception (contact) and retreat and lift with the target attached (transfer). Their order is fixed, and the grasp module and inverse kinematics pick the switch points (term 5), falling back to the next grasp when planning fails. So the planner answers two ordinary queries on one roadmap: start to pre-grasp, and post-lift to a fixed drop-off configuration above a clear part of the table (choosing placements is out of scope). The final approach, closing and lift are short scripted motions checked against the same map. The two queries see different collision setups under D2: the grasp exception during approach, and during transfer the attached object, modeled as the target's voxels plus its shadow up to the gripper's opening. So the lazy edge cache is keyed by map revision, setup and grasp, never by revision alone. A stratified configuration space pays off when the order of modes has to be searched, as in regrasping, choosing placements or pushing. Nothing in the project asks for that.
+
+### What to expect from the sampler
+
+Little. Two reviewers measured coverage with separate scripts, and a checker reran a reduced version. In 7 dimensions, at roadmap sizes from 1,000 to 20,000 samples, uniform, cell-based and Halton samples leave empty gaps within a few percent of each other. Near a complete level the cell-based sampler does better, about 5 to 10% below uniform at 10,000 to 16,513 samples, though the largest gap is a noisy estimate. In low dimensions the same idea pays off: the hierarchical sampler shrinks the gap by about 26% in 2D and 13% in 3D at complete levels, while a full jittered grid gives only 3% in 7D. The reason is how cells multiply: halving all 7 joints gives 2^7 = 128 cells, the next level 16,384 and the one after 2,097,152. A roadmap only completes the second level after 1 + 128 + 16,384 = 16,513 samples. Geraerts and Overmars observed that the cell-based approach "seemed to have the lowest variance" on one of their scenes, and run-to-run variance, not speed, is the effect to look for.
+
+### Failure modes, and their bounds
+
+- **Cells that lie mostly in collision take several draws.** The sampler draws up to 5 times per cell and logs each cell's free fraction, not a skip count: a cell that is 30% free still fails five draws 17% of the time, so a skip says little. Retrying also leans the samples toward cluttered cells, which mixes obstacle bias into the comparison. That is why every sampler runs under the same node-check policy and samplers are compared at equal numbers of valid nodes.
+- **Joints are not equal.** Proximal joints sweep far more volume than the wrist. Scaling by joint limits is the baseline. A finer split on the first four joints is a variant to test, not a default.
+- **Narrow passages near the grasp** are untouched by any even-coverage sampler. That is what the pre-grasp samples are for.
+- Every cell at every level is eventually visited, so the cell-based sampler keeps the PRM's probabilistic completeness.
+
+### What to measure
+
+Three scene types: an open table, clutter with obstacles hidden behind taller objects (D2), and a narrow reach. For each sampler, with and without the pre-grasp samples, run 20 to 50 seeds and record:
+
+- success within a fixed time budget
+- time and collision checks to the first solution
+- the seed-to-seed spread of solve time
+- roadmap nodes at the time of solving
+- success split by query (approach versus transfer)
+- the empty-gap statistic of the collision-free samples, as a check on the samplers themselves
+
+The decision rule is set now, before the data. For each scene type, run 50 seeds per sampler, which is enough to resolve a ratio of spreads near 2. Compare each sampler with uniform on collision checks to the first solution, using bootstrap 95% confidence intervals on the difference of medians and on the ratio of interquartile ranges, and Wilson intervals on success within the budget. A run that times out counts at the budget, and where more than half the runs of a sampler time out, compare success alone. Uniform stays the default unless another sampler shows an improvement whose interval excludes zero, in the median or in the spread, on at least two of the three scene types, without a worse success rate.
+
+### Wording
+
+Write it this way, and never "stratified PRM" or "stratified" alone:
+
+> A probabilistic roadmap (PRM) planner in the arm's joint space with a pluggable sampler (uniform, cell-based stratified and Halton, benchmarked against each other), plus samples biased toward the pre-grasp region. Pick-and-place runs as fixed phases (approach, grasp, retreat with the object attached); the planner does not search over contact modes.
+
+## D4. Franka Panda, MuJoCo and YCB, on the CPU
+
+Answers open question 4: which robot, which simulator and which object set should evaluation use?
+
+### Decision
+
+- **Robot:** the Franka Panda with its own parallel-jaw hand, from MuJoCo Menagerie's `franka_emika_panda` model (Apache-2.0). It has 7 joints, all with limits, and the arm and hand come as one model with a working gripper actuator.
+- **Simulator:** MuJoCo 4.2.0, pinned, running on the CPU. Depth images render headless through EGL (or OSMesa), which needs the system packages `libegl1` and `libgl1-mesa-dri` (or `libosmesa6`).
+- **Objects:** YCB's `google_16k` meshes, fetched from the YCB bucket at setup and never committed. Concave objects such as the mug are split offline into convex parts with CoACD, once per object, and the parts are cached. Plain boxes and cylinders add extra hidden obstacles where a scene needs them.
+- **Language:** Python 3.13 for everything first. The map uses OctoMap through `octomap-python`.
+- **Own code for the PRM and the collision check.** OMPL would work: it ships Linux wheels, accepts custom samplers and leaves collision checking to user code. But the per-setup edge cache and the sampler comparison are the research part of this project, and a Python callback per check adds overhead to every OMPL query. OMPL's PRM and LazyPRM stay useful as a correctness baseline. FCL would need unknown voxels inserted as occupied to follow D2; the project instead checks spheres fitted to the Panda's links against a dense voxel grid with a distance field. Inverse kinematics is damped least squares on MuJoCo's Jacobian, with random restarts.
+
+Development runs on Linux: cloud sessions, or WSL2 on the owner's Windows machine. MuJoCo, `octomap-python` and CoACD also publish Windows wheels, but headless rendering through EGL or OSMesa is Linux-only, so evaluation runs on Linux.
+
+### What it covers
+
+Two reviewers each built the same pieces from scratch in a cloud container with 4 CPUs and no GPU, and ran each piece. The pieces were not yet joined: in both runs the planner checked collisions against MuJoCo's ground truth, not the map, and the grasp was scripted at the object's known center of mass.
+
+- A scene built in code (`MjSpec`): the Panda, a table, a fixed camera and YCB objects, with a cracker box placed to hide a mug from the camera.
+- A 640x480 depth image in about 20 to 23 ms on the CPU, with a noise model added: axial noise growing with the square of depth, 1% dropped pixels and 2 mm quantization. The parameters come from a Kinect-style fit and are a starting point to tune.
+- The segmentation image gives the object behind every pixel, which gives ground-truth labels for free.
+- An OctoMap at 1 cm built from the noisy cloud, in which the hidden mug (no visible pixels) reads unknown. That is D2's case. The interiors of visible objects read unknown too, as expected, since no ray reaches them.
+- Ground-truth collision checks from MuJoCo's own collision pass, at about 6,000 to 41,000 checks per second.
+- A top-down grasp, held by friction, that lifted the soup can 0.15 to 0.28 m. Robot contacts with other objects were checked only at the grasp pose, before closing.
+
+Measured pieces: map insertion took 0.3 to 1.9 s, an easy PRM query under 0.05 s, and the grasp's physics about 0.25 s. A full trial's time is not known until the pipeline is joined.
+
+The evaluation adds what the red team asked for:
+
+- **Depth renders from the collision geometry**, the same geometry ground truth uses, so false-free and false-blocked counts measure the stack, not mesh approximation.
+- **A harder noise model**: mixed pixels at depth edges, which sit exactly at occlusion boundaries, and a camera pose error drawn once per trial (5 mm and 0.5 degrees to start). Independent per-pixel noise alone averages out over frames, and the map would clamp anyway.
+- **A false-blocked oracle**: the same planner on ground-truth geometry with ten times the budget. A plan counts as false-blocked when the oracle finds a path and the stack does not.
+- **Friction grasps.** The object is held by friction (elliptic cones, condim 4 or more, a raised impratio). A weld would make every lift succeed and hide grasp quality, so it is used only in planner-only runs.
+
+### Runners-up
+
+- **UR5e with a Robotiq 2F-85** (both in Menagerie): 6 joints, two models to join, and a four-bar gripper linkage that is harder to simulate. Choose it only if a lab UR is the hardware.
+- **Drake 1.60** (BSD-3): better contact modeling and ships YCB models, but no Windows build and more setup per scene.
+- **PyBullet**: the last release is 3.2.7 from January 2025, with no wheels past Python 3.11.
+- **ManiSkill3** needs a Vulkan GPU to render, and **Isaac Sim** needs an NVIDIA RTX GPU and many gigabytes of downloads.
+- **Google Scanned Objects**: more objects, but no physical set to buy. The reframe names YCB. It may serve later as a held-out object set.
+
+### Known gaps
+
+- **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took about 90 to 100 s and gave 65 parts, so it is an offline step, cached once per object.
+- **YCB mesh origins sit off-center**, about 8 cm on the soup can. Positions come from each geom's center of mass, not the body frame.
+- **The robot filter in simulation is perfect.** It uses the segmentation image, while D2 defines the filter from the joint state. Evaluation therefore never measures filter errors; a joint-state filter is a later variant. After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
+- **Attaching the object in the planner's collision model (D2) is project code.** MuJoCo's own attach builds models; it does not attach at runtime.
+- **MuJoCo 4.x is recent** (4.2.0 was published on 2026-12-16), so the version stays pinned.
+- **Licenses.** MuJoCo and the Menagerie Panda are Apache-2.0, `octomap-python` and OMPL are BSD-3-Clause, CoACD is MIT. YCB is reported as CC BY 4.0, which needs attribution; that is not confirmed here, which is one more reason the meshes are fetched, not committed.
+
+### If the hardware changes
+
+With an NVIDIA GPU, MuJoCo's batched backends (MJX or MuJoCo Warp) run many randomized trials at once on the same models. With a physical robot, Franka now sells the FR3, which Menagerie also models, and the physical YCB kit matches the meshes.
+
+## What the first integration changed
+
+The first end-to-end runs failed in ways the decisions did not foresee. Each fix below is in the code; the first two touch D2 and are for the owner to confirm.
+
+**The base's shadow is free (D2, cell model).** The camera faces the robot across the table, so the robot's base hides a wedge of space behind it. That space is in view but unknown, and D2 blocked it. Turning the first joint toward almost any target swings the shoulder into it. On the integration scene, 1.5% of uniform joint samples passed the collision check. Freeing unknown space outside the table's column, as the cell model's own assumption implies, raised that to 45%. Samples that leave the workspace box still count as blocked, so the box acts as a wall behind the robot.
+
+**The arm starts parked above the camera's view (D2, robot filter).** Menagerie's home pose holds the hand over the table, and its shadow cut off every path down to the objects. D2 already asks to sense with the arm out of view; trials now start from an upright pose that leaves only the base and the two shoulder links in view.
+
+**The camera driver filters flying pixels.** Mixed pixels at silhouettes put points behind objects, where no later ray can clear them. They blocked the far finger of top grasps and stretched a 5 cm brick past the gripper's 8 cm opening. The capture now drops pixels whose depth jumps more than 2 cm from a neighbor, as depth SDKs do, and the grasp cloud also passes a statistical outlier filter. The noise model is unchanged. The fingers' free region still covers every point labeled as the target, flying pixels included.
+
+**Grasp depth follows the collision model.** The hand's spheres used to reach 2.2 cm behind the TCP against 3.7 cm for the real mesh, and D1 pads every sphere by 1 cm, so grasps as deep as the configured 4 cm palm never passed the check. The palm now has its own two rows of spheres, which reach 3.1 cm behind the TCP, and candidate depth is set from the model.
+
+**The carried object stays above the table and clears its old place.** The target's shadow ran on below the table top, so the held object reached into the table and blocked the first configuration of every transfer. The held object is now cut at the table top and lifted 25 cm before transfer, more than the tallest object's 21 cm, so it also clears the unknown space around its old place.
+
+**Map insertion traces every ray exactly, inside the workspace box.** Rays from pixels with no return were most of the 11.7 s a frame took to insert. Rays now end where they leave the box, which is all the dense grid reads, and an exact voxel traversal replaced sampling every half voxel. An intermediate speedup kept one ray per voxel at the ray's far end; rays that end in the same voxel can still pass on either side of a voxel nearer the camera, and the holes it left in open space blocked the arm, because unknown space blocks. A frame now takes about 0.8 s with no holes.
+
+**The false-blocked oracle replays the whole grasp chain.** It first replanned only the path to the first grasp. In the cases it flagged, the stack had found that path and then dropped every grasp at the lift, so the flag compared different things. The oracle now runs the stack's chain (reachability, transit, approach, lift, transfer) for the same ranked candidates on ground truth with ten times the budget. It also runs when the map rejected every grasp pose, since D1's definition covers that case. Ground truth does not carry the object with the hand, so the oracle's transfer is more permissive than the stack's. Each grasp the stack drops records the step where it dropped.
+
+**Scenes now test D2 directly.** Hidden objects were placed behind an occluder but the target was placed at random, so the hidden object was almost never near a finger or a link, and treating unknown space as free caused no collisions. Beside scenes stand the target next to the hidden object, across the camera's line of sight: their bounding circles are 2 to 4 cm apart, which leaves 2 to 6 cm between the objects themselves.
+
+## First evaluation
+
+`results/eval-third.jsonl`, at commit 298263b: D2's policy (`default`) against treating unknown space as free (`unknown-free`), 15 seeds of each scene type, with the false-blocked oracle on.
+
+| Variant | Scenes | Success (95% interval) | Collisions | Outcomes |
+|---|---|---|---|---|
+| default | beside | 4 of 15 (11% to 52%) | 0 | grasp failed 8, no grasp 3 |
+| default | hidden | 10 of 15 (42% to 85%) | 0 | grasp failed 4, no grasp 1 |
+| default | open | 10 of 15 (42% to 85%) | 0 | grasp failed 3, no grasp 2 |
+| unknown-free | beside | 7 of 15 (25% to 70%) | 2 | grasp failed 6 |
+| unknown-free | hidden | 10 of 15 (42% to 85%) | 0 | grasp failed 4, no plan 1 |
+| unknown-free | open | 10 of 15 (42% to 85%) | 0 | grasp failed 3, no grasp 2 |
+
+Treating unknown space as free collided only in beside scenes, and both of its collisions were in the planned paths, so they count as false-free. D2 had no collisions in 45 trials. Its cost showed in the same scenes: in beside seeds 8, 9 and 13 the map ruled out every grasp pose, and treating unknown space as free succeeded in 8 and 13 and collided in 9. D2 expects a second view to recover these; the stack has one camera.
+
+Fifteen seeds do not separate the two policies: the success intervals overlap, and 2 collisions in 15 trials has an interval of 4% to 38%. The direction matches D2's argument, but the round is too small to confirm it. False-blocked was not yet checked for trials where the map rejected every grasp, so the beside row's three are unscored. The oracle now covers them.
+
+Across all scene types, the largest failure is the grasp itself: 28 of 90 trials planned and executed a grasp that slipped during the lift.
+
+## Second evaluation
+
+`results/eval-fourth.jsonl`: the same two policies after the grasp ranking change, 50 beside seeds and 20 each of open and hidden, with the oracle now also scoring trials where the map rejected every grasp. The beside trials ran at commit d085f87. The open and hidden trials started after the D1 and D2 measurements were merged (1be155b), so only they carry the new fields. Those measurements do not touch the trial's random draws, and replays of sample seeds gave the same outcomes at both commits.
+
+| Variant | Scenes | Success (95% interval) | Collisions (95% interval) | No grasp or plan | False-blocked |
+|---|---|---|---|---|---|
+| default | beside | 21 of 50 (29% to 56%) | 0 (0% to 7%) | 16 | 16 of 16 |
+| default | hidden | 13 of 20 (43% to 82%) | 0 | 1 | 0 of 1 |
+| default | open | 15 of 20 (53% to 89%) | 0 | 2 | 2 of 2 |
+| unknown-free | beside | 30 of 50 (46% to 72%) | 7 (7% to 26%) | 3 | 3 of 3 |
+| unknown-free | hidden | 15 of 20 (53% to 89%) | 0 | 1 | 0 of 1 |
+| unknown-free | open | 16 of 20 (58% to 92%) | 0 | 2 | 2 of 2 |
+
+**D2 prevents collisions where they matter, and pays for it in success.** In beside scenes, treating unknown space as free collided in 7 of 50 trials, 6 of them already in the planned path, and D2 in none; the intervals do not overlap. Paired by seed, unknown-as-free succeeded where D2 did not in 14 scenes, 12 of them where D2 found no grasp, and D2 succeeded where unknown-as-free did not in 5, 3 of them collisions. In open and hidden scenes neither policy collided, and D2's lower success is within the noise.
+
+**Why D2 finds no grasp beside a hidden object.** A replay of all 15 such scenes found no bug. The target stands partly in the occluder's shadow (55% to 82% of it visible), and in every scene each of the top 20 grasps puts the hand, the fingers or the pre-grasp pose into unknown space behind the occluder. That is D2 working as written: the hidden object sits in exactly that kind of space. Padding, the target's shadow region and the closing direction were each ruled out. The loosenings that would recover these scenes, measured as reachability against ground truth with the diagnosis's probe scripts (`results/beside-diagnosis/`, output in `probe3.out`):
+
+| Loosening | Scenes with a reachable grasp | First grasp collides in ground truth |
+|---|---|---|
+| None (D2) | 0 of 15 | |
+| The target's shadow runs 0.5 m instead of the gripper's opening | 1 of 15 | 0 of 1 |
+| Fingers may enter any unknown space | 6 of 15 | 0 of 6 |
+| Hand and fingers may enter any unknown space | 15 of 15 | 3 of 15 |
+| All unknown space free | 15 of 15 | 2 of 15 |
+
+Freeing unknown space for the fingers alone had no collisions here, but 6 scenes cannot show it is safe, and it breaks D2's "nothing else is freed". D2's own answer is a second view, measured in "A second view" below. Whether to loosen D2 is the owner's call.
+
+**D1: after 5 frames the map is nearly binary.** Across the 80 open and hidden trials, 98.3% to 98.8% of observed voxels sit at the lower clamp and 0.9% to 1.2% at the upper clamp. With so few voxels in between, moving the threshold should change little; "D1's threshold sweep" below confirms it.
+
+**Smaller findings.**
+- The fingers needed D2's grasp exception at 58 of 74 executed grasp poses.
+- The hand touched the target before closing in 24 of 74 executed trials. Those grasps failed 8 times in 24, against 7 in 50 without an early touch, so the approach's accuracy is the next thing to improve in grasping.
+- The 2 open-scene trials without a grasp were not blocked by unknown space; the oracle found plans for both, so padding or noisy occupied voxels blocked them.
+
+## A second view
+
+D2 says another view should recover what one camera cannot see, so the evaluation has an optional `two-views` variant (commit 4c0d667, measured at db0a43c): a second fixed camera on a post at the robot's right, 1.1 m to the side, looking across the table. It has its own calibration error and frames, all frames go into one map, and the out-of-view rule frees only space neither camera can see. The default stays one camera (D4). `results/eval-twoview.jsonl`, against the second evaluation's one-camera runs on the same seeds:
+
+| Scenes | One camera | Two cameras | Collisions |
+|---|---|---|---|
+| beside (50) | 21 (42%) | 31 (62%) | 0 and 0 |
+| hidden (20) | 13 (65%) | 10 (50%) | 0 and 0 |
+| open (20) | 15 (75%) | 17 (85%) | 0 and 0 |
+
+**Beside a hidden object, the second view does what D2 expects.** 15 scenes gained a success (7 of them where one camera found no grasp) and 5 lost one. It beats treating unknown space as free, 62% against 60%, without that policy's 7 collisions.
+
+**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 generated no grasp candidates at all, as did beside seed 11. The cause is calibration: each camera carries its own error, and in these scenes the two views of the target sit 1.7 to 2.8 cm apart. The merged target cloud then measures 7.7 to 11.4 cm across every closing direction, more than the gripper opens, while each view alone gives over 100 candidates, and so does the merged cloud with no calibration error. Registering each extra camera's cloud to the first, as multi-camera cells do, removes this.
+
+**Registration.** Before its frames go into the map, each extra camera's cloud is now aligned to the primary camera's by point-to-plane ICP on the static scene (commit 649251d, `mapping/registration.py`). A correction that shifts the extra camera's cloud by more than 5 cm at its centroid, or turns it by more than 5°, is dropped. A turn moves the camera itself further, by its distance from the scene times the angle, up to about 11 cm for the side camera; on three beside seeds measured for this, the correction moved it 12 to 26 mm. That fixes the error between the cameras, not the error of both against the robot: after registration both carry the primary camera's error. On the same seeds, before the guarded approach existed (`results/twoview-registered/`):
+
+| Scenes | Two cameras | Registered | Ideal registration | Collisions |
+|---|---|---|---|---|
+| hidden (20) | 10 | 12 | 12 | 0 |
+| beside (50) | 31 | 28 | 28 | 0 |
+
+The gap between the two cameras' views fell from a median of 27.5 mm to 2.4 mm on the beside seeds. Hidden seeds 11 and 14 and beside seed 11 get grasp candidates again and succeed. "Ideal registration" moves the second camera by exactly the primary camera's error, using ground truth; it gives the same totals, so what registration leaves is the shared error against the robot, not a registration fault. Beside falls from 31 to 28, but seed by seed 6 trials gained and 9 lost. Of the losses, 6 became failed grasps, 2 found no grasp and 1 no plan; of the gains, 4 had been failed grasps and 2 had found no grasp. Registration moves the map and the target's cloud by a few millimeters, and that flips trials both ways, through the grasps the map allows as well as through execution. The ideal run lands on 28 as well, so the 31 was not a level registration gave up. The unregistered runs predate the end-bias fallback (they ran at db0a43c); replaying the 15 seeds that changed with the fallback and without registration (7730aa7) reproduced every unregistered outcome, so registration, not the planner change, moved them. Registration adds 6 to 9 s per trial.
+
+So with registration, a second camera gives beside 56% against one camera's 42% (21 of 50), and hidden 12 against 13 of 20, with no collisions. On success alone it no longer beats treating unknown space as free (56% against 60%), but it keeps a zero collision count against that policy's 7.
+
+**The target's shadow with two cameras.** The first version freed, for the fingers, the space behind the target as seen from either camera. A voxel behind the target for one camera but in view of the other, and not behind the target from there, is hidden from that camera by something else, possibly the neighbor it belongs to. The shadow now keeps only what the target hides from every camera that could see it. That cost 3 beside successes (34 of 50 before, `results/twoview-union/`), with no collision in either version.
+
+## D1's threshold sweep and D2 without its rules
+
+`results/eval-fifth.jsonl`, at commit 1be155b, 20 seeds of each scene type, compared seed by seed with the default (threshold 0.5) runs of the second evaluation.
+
+| Threshold | Open | Hidden | Beside (seeds 0 to 19) | Collisions |
+|---|---|---|---|---|
+| 0.3 | 14 of 20 | 12 of 20 | 7 of 20 | 0 |
+| 0.5 (default) | 15 of 20 | 13 of 20 | 9 of 20 | 0 |
+| 0.7 | 16 of 20 | 13 of 20 | 9 of 20 | 0 |
+
+**The threshold barely matters.** 53 of the 60 seeds end the same way at all three thresholds, and none collides. That is D1's sign that the map's probabilities carry little the planner needs: with 98% of observed voxels at a clamp after 5 frames, few voxels change sides when the threshold moves. A lower threshold marks more noisy surface voxels occupied and loses a grasp or two beside hidden objects. The evidence D1 asked for does not call for the risk-aware version.
+
+**Without D2's rules nothing works.** Treating unknown space as occupied with no robot filter, no cell model and no grasp exception ends every one of 60 trials without a reachable grasp, although the oracle finds a plan in 58. That is the case D2's rules exist for, now measured.
+
+## D3's sampler study
+
+`results/samplers-50.jsonl`, at commit d085f87, run by `python -m robust_manipulation.evaluation.sampler_study`. Each seed is sensed and mapped once. Every sampler, with the end-biased share at 0.25 and at 0.0, then builds its own roadmap from empty and answers the same two queries, start to pre-grasp and post-lift to drop-off, for the same grasp. A run's cost is the collision checks of the build and both queries to their first solution, with shortcutting off and a failed query counted at the budget. Only 55 of the first 100 narrow-reach seeds had a grasp to plan, so seeds 50 to 99 were added there.
+
+| Scenes | Seeds | Uniform: median checks (IQR) | Cell against uniform: median difference, IQR ratio (95%) | Halton against uniform | Straight edge solved |
+|---|---|---|---|---|---|
+| open | 48 | 5,819 (124) | +2,192 to +2,377, 1.18 to 3.68 | -48 to +50, 0.60 to 1.99 | 89% |
+| hidden | 46 | 5,824 (97) | +2,186 to +2,310, 1.06 to 3.97 | -41 to +35, 0.55 to 1.76 | 95% |
+| narrow | 55 | 5,760 (90) | +2,118 to +2,272, 1.61 to 3.95 | -33 to +34, 0.51 to 1.23 | 98% |
+
+Every query was solved, by every sampler.
+
+**Uniform stays the default under the rule.** Cell-based sampling is worse in both the median and the spread on all three scene types. It needs about 2,200 more checks to place the same 2,000 valid nodes: about 29% of its draws pass, against 43% for uniform, because the retries in mostly blocked cells that "Failure modes" foresaw are spent in the blocked part. Halton is level with uniform. The empty-gap check behaves as predicted: at 2,000 nodes the cell-based sampler's largest gap is about 4% below uniform's and Halton's 1% to 3% below.
+
+**The study says little about the planner.** The straight edge from start to goal solved 89% to 98% of queries, so the roadmap was rarely used; the narrow reach is tight for the hand but not for the arm, which comes down from above. For the same reason the end-biased samples showed only their cost: about 1,000 checks per run, 87% of the checks spent in queries, with no query they rescued. Their worth can only show where a detour is needed. A fourth scene, where a thin post stands in the way of the transfer swing, blocks the straight edge in 49 of 50 transfers; it came after the rule was set, so it is reported beside the three but cannot change the verdict.
+
+**With detours, the samplers still tie** (`results/samplers-post.jsonl`, 50 seeds). The straight edge solved 49% of the post scene's queries, so the roadmap carried the other half. Every query was solved by every sampler. Against uniform's median of 7,447 checks, Halton's median difference is -996 to +372 and its spread ratio 0.42 to 1.29, and cell-based sampling is again worse (+2,044 to +3,647). The detours are short: uniform's queries alone take a median of 206 checks without end-biased samples.
+
+**The end-biased samples cost and do not help, even there.** In the post scene they add about 1,000 to 1,300 checks per run and make the query checks' spread 1.7 to 10 times wider, and no query needed them. The data favors drawing them only when a query fails without them, which keeps them for the narrow passages D3 meant them for. The planner now does that (commit 312dcb9): it searches the roadmap with only start and goal added, and draws the end-biased samples and searches again only if no route exists, reusing every check from the first pass. On 25 post and 23 open seeds the fallback never ran and the cost per run fell to the share-0.0 figures (a median of 202 query checks in the post scene, against about 1,250 before). A synthetic test with a slot near the goal shows it still finds the narrow passage. This changes D3's text and awaits the owner's review.
+
+## The grasp approach
+
+The second evaluation found that the hand touched the target before closing in a third of executed trials, and those grasps failed twice as often. Replays of 11 such touches found all of them during the final approach, all an open fingertip on the object. With the camera's calibration error set to zero, 9 of the 11 disappeared: the object sat 6 to 31 mm from where the camera put it, against 6 mm of room per side beside a soup can. One came from the joint-space approach bowing 16 mm off the straight line, and one from a width the single view underestimated.
+
+Two changes followed (commit 286d1ff):
+- **The approach is a straight line.** The TCP follows IK waypoints 2 cm apart along the approach axis, and the planner checks that same path.
+- **The approach is guarded.** The hand comes down slowly and stops when a finger feels more than 2 N. If one finger touched, the object reaches past it, so the hand backs out, shifts 1 cm toward that finger and comes down again, up to three times. A shift is taken only if the map finds the way out, the way down and the lift from the new grasp all free. After a shift, the lift rises from where the hand closed and then moves across to the planned lift, where the planned transfer starts. If both fingers touched, or the map or IK rules the shift out, the hand goes on slowly along the remaining waypoints of the line it was on; after the third shift it comes down slowly without stopping. In simulation the contact force stands in for what a real Panda would estimate from its joint torques, which has not been tried.
+
+Held-out open and hidden seeds 300 to 329, without the oracle (`results/approach-heldout/`; "both changes" is `heldout_after2.jsonl`):
+
+| | Before | Straight approach | Both changes | Both, no calibration error |
+|---|---|---|---|---|
+| Success (of 60) | 31 | 35 | 37 | 42 |
+| Grasp failed | 18 | 13 | 11 | 6 |
+| Early touches (executed trials) | 23 of 49 | 20 of 48 | 20 of 48 | 4 of 48 |
+| Failures after an early touch | 12 | 8 | 5 | 3 |
+| Collisions | 0 | 0 | 0 | 0 |
+
+Six seeds gained a success and none lost one. The touches still happen about as often, but they now rarely end the grasp. The last column is a ceiling the stack cannot reach on its own: calibration error is now the largest single cause of failed grasps, and of the second view's lost scenes. Correcting each camera's pose against what the cell knows, such as the table plane and the robot's own body, would attack both.
+
+## Third evaluation: the current stack
+
+`results/eval-sixth.jsonl`: both policies at commit a5237d2, with the straight guarded approach, 50 beside seeds and 30 each of open and hidden, oracle on. It predates the fix that keeps the approach's fallback and lift on checked motions (67f5736); rerun with the fix on the same seeds and policy D2, without the oracle, no outcome changed in 110 trials, 11 of which corrected the approach (`results/approach-fix/`). Other jobs shared the machine, so its seconds per trial are not comparable with earlier runs.
+
+| Variant | Scenes | Success (95% interval) | Collisions (95% interval) | No grasp or plan | False-blocked |
+|---|---|---|---|---|---|
+| default | beside | 20 of 50 (28% to 54%) | 0 (0% to 7%) | 16 | 16 of 16 |
+| default | hidden | 21 of 30 (52% to 83%) | 0 | 3 | 2 of 3 |
+| default | open | 24 of 30 (63% to 90%) | 0 | 2 | 2 of 2 |
+| unknown-free | beside | 37 of 50 (60% to 84%) | 5 (4% to 21%) | 1 | 1 of 1 |
+| unknown-free | hidden | 23 of 30 (59% to 88%) | 0 | 3 | 2 of 3 |
+| unknown-free | open | 26 of 30 (70% to 95%) | 0 | 2 | 2 of 2 |
+
+**The guarded approach helps the policy that reaches the object.** On the seeds the second evaluation shared, D2 went from 21 to 20 in beside scenes (one seed lost to a failed grasp), from 13 to 15 of 20 in hidden scenes and stayed at 15 of 20 in open ones. Treating unknown space as free went from 30 to 37 in beside scenes, gaining 7 seeds (4 had failed grasps, 2 had collided, 1 had found no plan) and losing none. D2 gives up 15 beside scenes before execution, the same 15 seeds as before, and no change to the approach can reach them; unknown-as-free executes in 49 of 50. The hand corrected its approach in 11 of D2's trials (10 succeeded) and 25 of unknown-as-free's (19 succeeded, 4 failed grasps, 2 collisions).
+
+**So the beside gap widened.** Unknown-as-free now succeeds in 37 of 50 beside scenes against D2's 20, and still collides in 5, 4 of them already in the planned path; D2 in none. The collision intervals now touch (0% to 7% against 4% to 21%), where in the second evaluation they did not. Whether that is worth D2's 17 lost scenes is the owner's call, the same one as loosening D2 for the fingers ("Waiting on the owner"). The oracle found a plan in all 16 beside trials D2 rejected.
+
+**What fails now.** With D2, 24 of 110 trials end in a failed grasp. The hand touched the target early in 21 of 89 executed trials, and 9 of those failed against 15 of the 68 without a touch, so early touches no longer explain most failed grasps. Calibration error against the robot remains the measured ceiling ("The grasp approach"). Three changes were then built and measured on these seeds: correcting each camera's pose against the table and the robot's body, regrasping after a failure the gripper detects, and baselines for the grasp module. Each has its own section below.
+
+## Fingers in unknown space, end to end
+
+The second evaluation measured the fingers-only loosening of D2 as reachability. It now runs end to end as the `fingers-in-unknown` variant (commit eec0840, off by default): during approach, closing and lift the fingers, and only the finger links, may enter any unknown voxel. The lift is included because it starts with the fingers where the approach left them. The guarded approach's corrections are checked on the same grid as the approach, so they get the loosening too, including the move across to a shifted pre-grasp. Transit, the planned pre-grasp and transfer keep D2's rules, and so do the hand and the rest of the arm. Same 110 seeds as the third evaluation, without the oracle, against D2 with the approach fix (`results/fingers-in-unknown/`, `results/approach-fix/`):
+
+| Scenes | D2 | Fingers in unknown space | All unknown space free |
+|---|---|---|---|
+| beside (50) | 20 (28% to 54%) | 25 (37% to 63%) | 37 (60% to 84%) |
+| hidden (30) | 21 | 21 | 23 |
+| open (30) | 24 | 24 | 26 |
+| Collisions | 0 | 0 | 5, all beside |
+
+The free-space column comes from the third evaluation, before the approach fix, which changed no D2 outcome on these seeds.
+
+**It closes 5 of the 17 scenes between D2 and free space.** In beside scenes it gained seeds 0, 5, 10, 40 and 44 over D2 and lost none (a sign test gives p of about 0.06, and the intervals overlap). Of D2's 15 beside scenes with no grasp, the same 6 the probe found get a reachable grasp, but only 2 succeed: 3 fail the grasp, on 2 of them closing on nothing, and 1 finds no plan. The other 3 gains had been failed grasps under D2. Open and hidden scenes do not change.
+
+**No collision, which says less than it sounds.** None of the 110 trials collided and no planned path collided in ground truth. A replay found 16 executed trials whose approach or lift D2's own grid would have rejected, and 3 more (beside 18 and 25, hidden 18) made corrections only the loosening allowed, so at least 19 trials actually used it: 10 succeeded, 9 failed the grasp. Zero collisions in 19 still allows a true rate up to about 17%. These are also the seeds the loosening was diagnosed on, not held-out ones.
+
+**On held-out seeds.** The same three policies on 50 beside seeds the loosening was not diagnosed on, 100 to 149, at commit e97b8c8 with the approach fix, without the oracle (`results/heldout-beside/`):
+
+| | D2 | Fingers in unknown space | All unknown space free |
+|---|---|---|---|
+| Success | 29 (44% to 71%) | 32 (50% to 76%) | 38 (63% to 86%) |
+| Collisions | 0 (0% to 7%) | 0 (0% to 7%) | 6 (6% to 24%), all in the planned path |
+
+These seeds are easier than 0 to 49 for every policy. The loosening gained seeds 106, 117 and 141 and lost none. In 13 executed trials its run differed from D2's, in outcome or in the planner's collision checks, so at most 13 used it, and none collided.
+
+Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 32 trials used the loosening, and zero collisions in 32 still allows a rate up to about 11%. Taken together, the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
+
+## Baselines for the grasp module
+
+The target spec in `docs/reframe.md` reports against a centroid-grasp baseline, with one ablation per module; the map and the planner had theirs, the grasp module none. Two variants now give it one (commit b2ccc4f, `GraspConfig.strategy`, off by default):
+- **`grasp-centroid`:** the naive grasp published systems use as a baseline: one top-down grasp at the centroid of the seen points, closing across the narrower principal axis of the points projected onto the table, at the deepest height the palm allows. No other poses, no padding for the hidden side, no re-centering, no ranking.
+- **`grasp-unranked`:** the stack's own candidates in random order. The ranking still runs, so the trial draws the same random numbers, and a child stream sets the order.
+
+Same 110 seeds as the third evaluation, without the oracle, against its D2 rows (`results/grasp-baselines/`):
+
+| Scenes | Stack | Centroid | Unranked |
+|---|---|---|---|
+| beside (50) | 20 (28% to 54%) | 11 (13% to 35%) | 18 (24% to 50%) |
+| hidden (30) | 21 (52% to 83%) | 11 (22% to 54%) | 16 (36% to 70%) |
+| open (30) | 24 (63% to 90%) | 13 (27% to 61%) | 22 (56% to 86%) |
+| All (110) | 65 (50% to 68%) | 35 (24% to 41%) | 56 (42% to 60%) |
+
+No variant collided.
+
+**The grasp module matters; its ranking is not yet shown to.** The centroid grasp lost 31 seeds and gained 1 (exact McNemar p below 0.0001), worse in every scene type. Its losses are mostly no grasp at all: 58 of 110 trials, where the one pose fails IK or the map's check. In the open scenes, 22 of the 26 poses tried were blocked at the grasp pose, 15 of them by links other than the fingers, and 4 at the pre-grasp. Letting it fall back to shallower heights, as the stack's generator does, raises it from 35 to 43 of 110, so the single height explains a part of the gap and the rest of the generator the larger part. Unranked lost 14 and gained 5 (p of about 0.06). The direction favors ranking, mostly through failed grasps in hidden scenes (33 against 24 overall), but at this sample size it is not established.
+
+## Correcting each camera against the table and the robot
+
+Calibration error against the robot was the largest measured cause of failed grasps ("The grasp approach"), and registration cannot remove it, since it lines the cameras up with each other, not with the robot. A cell knows two things without ground truth: its table top is flat at a known height, and its robot has a known shape at the joint angles its encoders report. `mapping/self_calibration.py` (commit 9a88ee1, `CameraConfig.self_calibrate`, off by default) runs point-to-plane ICP of the points seen on the table against z = 0 and of the pixels seen on the robot against the robot's collision hulls posed by forward kinematics, before registration and mapping. A part with fewer than 100 matches sits out, and a correction over 5 cm or 3° is dropped.
+
+Residual pose error over the same 110 trials, as the RMS displacement of points over the object area, median and 90th percentile (`results/self-calibration/residual.jsonl`):
+
+| Camera | Before | Table only | Robot only | Both |
+|---|---|---|---|---|
+| Primary | 13.1 and 24.1 mm | 9.6 and 19.0 mm | 0.9 and 1.8 mm | 1.2 and 2.2 mm |
+| Second | 15.9 and 27.5 mm | 11.1 and 26.7 mm | 0.3 and 0.6 mm | 0.6 and 1.1 mm |
+
+The robot does nearly all the work: links 0 to 2 fill about 7,750 pixels of the primary camera's frame at the start pose. The table alone removes the height error but nothing horizontal, and it leaves the error worse than before in 29 of the primary camera's 110 trials. With both, no camera ended worse than before in any of the 220 calibrations, and the worst residual was 3.9 mm. Adding the table to the robot makes the residual slightly larger; why has not been traced.
+
+Outcomes against the third evaluation's D2 rows, same seeds, at commit 9a88ee1 (a5237d2 with self-calibration, before the approach fix; `results/self-calibration/selfcal.jsonl`):
+
+| Scenes | D2 | Self-calibrated | Gained and lost |
+|---|---|---|---|
+| beside (50) | 20 (28% to 54%) | 24 (35% to 61%) | 8 and 4 |
+| hidden (30) | 21 (52% to 83%) | 24 (63% to 90%) | 3 and 0 |
+| open (30) | 24 (63% to 90%) | 26 (70% to 95%) | 4 and 2 |
+| All (110) | 65 (50% to 68%) | 74 (58% to 75%) | 15 and 6 |
+
+No collisions. Early touches fell from 21 of 89 executed trials to 4 of 88, approach corrections from 11 trials to 3, and failed grasps from 24 to 14; trials with no grasp stayed at 20. The success gain is suggestive, not established (exact McNemar p of about 0.08). All six lost trials had a small residual after correction, 0.5 to 1.8 mm. Two of them fail with no calibration error at all, so D2's success there depended on its error; the other four succeed with no error and fail with the small residual, which has not been traced.
+
+**On held-out seeds.** Seeds 200 to 239 of each scene type, at commit c44604b with the approach fix, without the oracle (`results/heldout-selfcal/`):
+
+| Scenes | D2 | Self-calibrated | Gained and lost |
+|---|---|---|---|
+| beside (40) | 18 (31% to 60%) | 20 (35% to 65%) | 5 and 3 |
+| hidden (40) | 26 (50% to 78%) | 32 (65% to 90%) | 7 and 1 |
+| open (40) | 33 (68% to 91%) | 34 (71% to 93%) | 3 and 2 |
+| All (120) | 77 (55% to 72%) | 86 (63% to 79%) | 15 and 6 |
+
+No collisions. Early touches fell from 27 of 100 executed trials to 5 of 99, and failed grasps from 23 to 13. The held-out seeds repeat the first set's 15 gained and 6 lost. Over both sets, 230 scenes, self-calibration gains 30 and loses 12 against D2 (sign test p below 0.01), 160 successes against 142.
+
+With self-calibration on both cameras and registration (`selfcal-twoview.jsonl`), two cameras get 33 of 50 beside scenes and 15 of 20 hidden ones, against 28 and 12 registered without it. That comparison also mixes in the guarded approach, which the registered runs predate. Against one self-calibrated camera, two win in beside scenes (33 against 24) and not in hidden ones (15 against 18 on seeds 0 to 19).
+
+These numbers are optimistic for hardware. The robot model is exactly the geometry the simulated camera renders, the robot's and the table's pixels come from the simulator's labels, and nothing simulates a mesh mismatch, encoder error, an uneven table or depth bias. It adds about 2.3 s per trial with one camera and 4.5 s with two.
+
+## Regrasping after a failed grasp
+
+The reframe lists closed-loop execution as a gap. With `RegraspConfig.max_attempts` above one (commit af0b81c, the `regrasp` variant allows 3, off by default), the robot reads its finger opening after closing and after the lift. At 2 mm or less the fingers hold nothing: closed on air they meet. On a failure it opens the gripper, plans its way back to the start configuration on the transit grid, looks again with the same calibration error and fresh pixel noise, and plans a grasp that is not within 2 cm and 20° of one that failed. If it finds no way back, it stops rather than retrace down beside an object it may have knocked over.
+
+The detector agreed with ground truth after the lift in all 112 attempts its worker measured: 37 failures (10 empty closes, 27 slips) and 75 holds, with a wide margin (failures read at most 1.0 mm, holds at least 32 mm, on a noise-free simulated encoder; on the merged code the largest failure reading is 1.5 mm, against the 2 mm threshold). It does not see an object dropped during the transfer, which happened in 5 of the 75 holds.
+
+Three runs, each on the same 110 seeds against D2's 65. The worker's own run (af0b81c, before the approach fix) planned the way home on the approach grid and retraced the paths it came by only when that failed, and its second look replayed the first look's pixel noise as well as its calibration error: 70 of 110, 5 gained and none lost. The merge (920f9e4) moved the way home to the transit grid and made a missing way home end the trial; rerunning the 22 trials whose first grasp the detector saw fail (`results/regrasp/merged-rerun.jsonl`) gave 67 of 110, 2 gained. A checker then found that the second look's identical noise made it nearly a copy of the first, so it now draws fresh noise (d765881); rerun the same way (`results/regrasp/fresh-noise-rerun.jsonl`), regrasping gets 69 of 110, gaining beside 14, 26 and 47 and open 16 on the second attempt and losing none (sign test p of about 0.13). The 22 are the trials whose failure the detector saw; 2 more failed by dropping the object during the transfer. In the last run, 10 of the 22 stopped because no grasp was left: 9 on the second look and 1 on the third. In 4 of those the first attempt had knocked the mustard bottle onto its side; in the rest the object had not moved and no reachable grasp remained once those near the failed one were skipped. No trial collided, and no planned path, the way home included, collided in ground truth. Regrasping costs about 24 to 29 s in each trial that retries. It stays a null result: the detector works, and a second attempt sometimes succeeds, but too rarely to tell from chance on these seeds.
+
+## How these were checked
+
+For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
+
+For D1 and D2, both reached a thresholded map first and unknown space treated as occupied with exceptions, and both found the clamping-floor problem on their own. A third reviewer argued for every rejected option, and a fourth checked the math, the quotes and the consistency with the reframe. Their corrections are folded in: v2 became conditional, and its path scores moved from per-edge sums to the union of swept voxels; the robot filter and the cell model were added; the grasp exception was narrowed to the target's own shadow and extended through retreat; several overstated claims about search and calibration were cut.
+
+For D3, both reviewers chose the joint-space sampler, both read D2's phases as the mode structure that makes reading C unnecessary, and both measured that the samplers cover within a few percent of each other in 7 dimensions. For D4, both chose the same robot, simulator and object set and ran each piece, as described above. The red team and checker for D3 and D4 led to: a decision rule with confidence intervals, a fair node-check policy, end-biased samples at both ends of each query, a lazy edge cache keyed by setup and grasp, honest reasons for writing the PRM and the collision check, friction grasps in evaluation, depth from collision geometry, a harder noise model, a false-blocked oracle, and corrected or narrowed claims about the reviewers' runs.
+
+## Sources
+
+OctoMap defaults | https://raw.githubusercontent.com/OctoMap/octomap/devel/octomap/src/AbstractOccupancyOcTree.cpp
+- "setOccupancyThres(0.5);   // = 0.0 in logodds"
+- "setProbHit(0.7);          // = 0.85 in logodds"
+- "setProbMiss(0.4);         // = -0.4 in logodds"
+- "setClampingThresMin(0.1192); // = -2 in log odds"
+- "setClampingThresMax(0.971); // = 3.5 in log odds"
+
+FCL octree collision, function `OcTreeShapeIntersectRecurse` | https://raw.githubusercontent.com/flexible-collision-library/fcl/master/include/fcl/narrowphase/detail/traversal/octree/octree_solver-inl.h
+- "if(tree1->nodeChildExists(root1, i))"
+- "else if(!s.isFree() && crequest->enable_cost)"
+- The branch for a missing node starts with "if(!root1)", calls `cresult->addCostSource` and ends with "return false;", so a missing node never reports a collision.
+
+OctoMap's own statement that "Unknown areas of the environment are implicitly encoded in the map" is in `docs/sources.md`.
+
+The numbers follow from these values. A miss adds -0.405 in log-odds, so five misses reach the floor of -2, and an edge's risk is `1 - (1 - 0.1192)^n` for `n` voxels at the floor. A voxel at the cap of 3.5 needs nine misses to fall below 0. One hit and three misses give 0.847 - 3 × 0.405 = -0.37.
+
+MuJoCo packages | https://pypi.org/pypi/mujoco/json and https://pypi.org/pypi/mujoco-core/json
+- mujoco 4.2.0, first file uploaded 2026-12-16, license "Apache-2.0", requires "mujoco-core==4.2.0"
+- mujoco-core 4.2.0 wheels include "mujoco_core-4.2.0-cp313-cp313-win_amd64.whl" and "mujoco_core-4.2.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+
+Other packages | https://pypi.org/pypi/<name>/json
+- octomap-python 1.10.0.0, license "BSD-3-Clause", Windows wheels for cp310 to cp314
+- ompl 2.0.3, license "BSD-3-Clause", no Windows wheel
+- coacd 1.0.14, license "MIT", Windows wheel present
+- pybullet 3.2.7, uploaded 2025-01-30, wheels for cp36 to cp311 only
+
+Menagerie Panda | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/LICENSE
+- "Apache License" / "Version 2.0, January 2004"
+
+The sampler coverage numbers in D3 and the run results in D4 come from the reviewers' scripts in this session and a checker's reruns, not from a published source.

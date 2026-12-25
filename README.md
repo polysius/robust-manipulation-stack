@@ -2,17 +2,66 @@
 
 A manipulation software stack with three parts: a probabilistic occupancy map, a PRM motion planner with stratified (cell-based) sampling, and grasp synthesis from the principal axes of the object's point cloud. It is meant to work under environmental uncertainty.
 
-There is no code yet. This repository holds the design vocabulary worked out before building.
+The first version runs end to end in simulation. A Franka Panda in MuJoCo looks at a cluttered table through one noisy depth camera, builds the map, picks a grasp on the target, plans around what it cannot see and lifts the target away. The design decisions behind it are in `docs/decisions.md`.
+
+## Code
+
+The package is `src/robust_manipulation`:
+
+- `sim/` builds the scene (Panda from MuJoCo Menagerie, YCB objects on a table), renders noisy depth, executes joint paths with friction grasps and answers ground-truth collision queries.
+- `mapping/` is the OctoMap occupancy map (D1) and the collision grids that apply D2's rules for unknown space.
+- `grasping/` segments the target, builds grasp candidates from the principal axes of its points, scores them and keeps the reachable ones.
+- `planning/` is the robot's sphere model, the grid collision checker, the samplers (D3) and the lazy PRM.
+- `pipeline.py` runs one trial from sensing to lifting. `evaluation/` runs many trials and reports success with confidence intervals, collisions, and D1's false-free and false-blocked counts.
+
+### Setup
+
+Python 3.13. Headless rendering needs EGL (on Debian or Ubuntu, `libegl1` and `libgl1-mesa-dri`).
+
+```bash
+python3.13 -m venv .venv
+```
+
+```bash
+.venv/bin/pip install -e ".[dev,assets]"
+```
+
+```bash
+.venv/bin/python scripts/fetch_assets.py --decompose
+```
+
+Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is set.
+
+### Tests and evaluation
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+```bash
+.venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
+```
+
+The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy, D1's occupancy thresholds, D3's samplers and the grasp module's baselines; `--help` lists them.
+
+```bash
+.venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
+```
+
+The sampler study applies D3's decision rule: every sampler plans the same queries on the same maps, and the report says whether any of them replaces uniform.
+
+Results so far are in `docs/decisions.md`, from "First evaluation" on.
 
 ## Files
 
 - `docs/reframe.md` covers three things. It lists the readings the one-line description could have and which one was chosen. It ranks 11 terms by how much each changes what gets built, each with a confirmed citation. It also covers three neighboring fields, gaps the description leaves open, and two rewrites of the description: one you can say today and one target spec.
+- `docs/decisions.md` settles open questions 1 and 3 and proposes answers to 2 and 4, and records what the first integration changed. The planner uses a thresholded three-state map, and a risk-aware version gets built only if measurements call for it. Unknown space is treated as occupied, with rules for the robot's own body, the space outside the camera's view and the grasp.
 - `docs/sources.md` lists every source cited in the reframe, with the URL that loaded and the exact quote that confirms the term's meaning. It ends with the sources that were cut because they could not be confirmed.
 - `CLAUDE.md` and `.claude/` carry the agent setup into cloud sessions. That covers the agent rules, the [pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and agents (MIT, see `.claude/LICENSE`), the checker and Explore agents, and the pstack model choices. A SessionStart hook installs `gh-axi` and `chrome-devtools-axi` in cloud sessions. Not carried over: the default and advisor model settings, other personal skills, the BuildPartner plugin, and `gnhf`.
 
 ## Open questions
 
-1. Does the planner use the map's occupancy probabilities (a chance-constrained PRM), or a thresholded map?
-2. Does "stratified" mean the sampler (cell-based sampling) or contact modes (a stratified configuration space)? The reframe assumes the sampler.
-3. Should unknown space be treated as free or as occupied?
-4. Which robot, which simulator, and which object set should evaluation use (for example YCB)?
+1. Does the planner use the map's occupancy probabilities (a chance-constrained PRM), or a thresholded map? Settled in `docs/decisions.md` (D1).
+2. Does "stratified" mean the sampler (cell-based sampling) or contact modes (a stratified configuration space)? Proposed answer in `docs/decisions.md` (D3).
+3. Should unknown space be treated as free or as occupied? Settled in `docs/decisions.md` (D2).
+4. Which robot, which simulator, and which object set should evaluation use (for example YCB)? Proposed answer in `docs/decisions.md` (D4).

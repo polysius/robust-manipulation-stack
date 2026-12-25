@@ -1,0 +1,302 @@
+"""Run randomized pick trials and summarize them.
+
+    python -m robust_manipulation.evaluation.run --trials 40 --workers 3
+    python -m robust_manipulation.evaluation.run --summarize results/eval.jsonl
+
+Each trial samples a scene from its seed, so a (variant, scene type, seed)
+triple always replays the same scene, noise and roadmap. Records are appended
+to a JSON-lines file as trials finish, so an interrupted run keeps its data.
+"""
+
+from __future__ import annotations
+
+import os
+
+# MuJoCo picks its OpenGL backend when it is first imported, and the camera
+# renders offscreen, so this has to come before the imports below.
+os.environ.setdefault("MUJOCO_GL", "egl")
+
+import argparse
+import json
+import multiprocessing
+import time
+import traceback
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+from robust_manipulation.config import StackConfig
+from robust_manipulation.evaluation.stats import wilson_interval
+from robust_manipulation.pipeline import run_trial
+from robust_manipulation.planning.robot_model import PandaModel
+from robust_manipulation.sim.scene import sample_scene_spec
+
+
+def _with_map(**changes):
+    return lambda config: replace(config, map=replace(config.map, **changes))
+
+
+def _with_planner(**changes):
+    return lambda config: replace(config, planner=replace(config.planner, **changes))
+
+
+def _with_grasp(**changes):
+    return lambda config: replace(config, grasp=replace(config.grasp, **changes))
+
+
+def _with_camera(**changes):
+    return lambda config: replace(config, camera=replace(config.camera, **changes))
+
+
+# A second camera on a post at the robot's right, looking across the table at
+# what the first camera looks at. It sees into the shadows behind objects, and it
+# is out of the arm's way: 1.1 m to the side, past the table's edge at 0.6 m.
+SECOND_VIEW = ((0.55, -1.10, 0.80), (0.50, 0.0, 0.0))
+
+# Named changes to the default configuration: D2's policy, D1's threshold sweep,
+# D3's samplers, the second view D2 asks for, camera self-calibration, the grasp
+# module's baselines and regrasping.
+VARIANTS = {
+    "default": lambda config: config,
+    "unknown-free": _with_map(unknown_policy="free"),
+    "unknown-occupied-no-rules": _with_map(robot_filter=False, cell_model=False, grasp_exception=False),
+    "threshold-0.3": _with_map(occupancy_threshold=0.3),
+    "threshold-0.7": _with_map(occupancy_threshold=0.7),
+    "sampler-cell": _with_planner(sampler="cell"),
+    "sampler-halton": _with_planner(sampler="halton"),
+    "two-views": _with_camera(extra_views=(SECOND_VIEW,)),
+    "self-calibrated": _with_camera(self_calibrate=True),
+    "two-views-self-calibrated": _with_camera(extra_views=(SECOND_VIEW,), self_calibrate=True),
+    "fingers-in-unknown": _with_map(fingers_enter_unknown=True),
+    "grasp-centroid": _with_grasp(strategy="centroid"),
+    "grasp-unranked": _with_grasp(strategy="unranked"),
+    "regrasp": lambda config: replace(config, regrasp=replace(config.regrasp, max_attempts=3)),
+}
+
+# Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
+# taller one; beside scenes also stand the target next to it, where D2 matters.
+SCENE_TYPES = {
+    "open": {"hidden_obstacle": False},
+    "hidden": {"hidden_obstacle": True},
+    "beside": {"hidden_obstacle": True, "target_beside_hidden": True},
+}
+
+
+@dataclass(frozen=True)
+class Job:
+    variant: str
+    scene_type: str
+    seed: int
+    run_oracle: bool
+
+
+_robot: PandaModel | None = None
+
+
+def _robot_model() -> PandaModel:
+    """One robot model per process: fitting its spheres takes a couple of seconds."""
+    global _robot
+    if _robot is None:
+        _robot = PandaModel()
+    return _robot
+
+
+def run_job(job: Job) -> dict:
+    """One trial as a JSON-ready record. Errors are recorded, not raised, so one
+    bad scene does not end an overnight run."""
+    record = {"variant": job.variant, "scene_type": job.scene_type, "seed": job.seed}
+    started = time.perf_counter()
+    try:
+        config = VARIANTS[job.variant](StackConfig())
+        spec = sample_scene_spec(np.random.default_rng(job.seed), config, **SCENE_TYPES[job.scene_type])
+        record["target"] = spec.target
+        # A separate stream for noise and sampling, so variants share each scene exactly.
+        trial_rng = np.random.default_rng([job.seed, 1])
+        result = run_trial(spec, config, _robot_model(), trial_rng, run_oracle=job.run_oracle)
+        record |= {
+            "outcome": result.outcome,
+            "collided": result.collided,
+            "grasp_succeeded": result.grasp_succeeded,
+            "false_free": result.false_free,
+            "false_blocked": result.false_blocked,
+            "candidates": result.candidates,
+            "reachable": result.reachable,
+            "clamp_min_share": result.clamp_min_share,
+            "clamp_max_share": result.clamp_max_share,
+            "freed_voxels": result.freed_voxels,
+            "needed_grasp_exception": result.needed_grasp_exception,
+            "blocked_by_unknown": result.blocked_by_unknown,
+            "touched_target_before_close": result.touched_target_before_close,
+            "approach_corrections": result.approach_corrections,
+            "attempts": result.attempts,
+            "success_attempt": result.success_attempt,
+            "grasp_attempts": result.grasp_attempts,
+            "retry_stopped_by": result.retry_stopped_by,
+            "collision_checks": sum(s.get("collision_checks", 0) for s in result.plan_stats),
+            "plan_stats": result.plan_stats,
+            "timings": result.timings,
+        }
+    except Exception:
+        record |= {"outcome": "error", "error": traceback.format_exc()}
+    record["seconds"] = time.perf_counter() - started
+    return record
+
+
+def run_jobs(jobs: list[Job], out_path: Path, workers: int) -> list[dict]:
+    """Run the jobs, appending each record to out_path as it finishes."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    records = []
+    with out_path.open("a") as out:
+        for done, record in enumerate(_results(jobs, workers), start=1):
+            out.write(json.dumps(record, default=_json_default) + "\n")
+            out.flush()
+            records.append(record)
+            print(
+                f"[{done}/{len(jobs)}] {record['variant']} {record['scene_type']} "
+                f"seed {record['seed']}: {record['outcome']} ({record['seconds']:.1f} s)",
+                flush=True,
+            )
+    return records
+
+
+def _results(jobs: list[Job], workers: int):
+    if workers <= 1:
+        yield from map(run_job, jobs)
+        return
+    # Spawned workers start clean, without a copy of the parent's MuJoCo or GL state.
+    context = multiprocessing.get_context("spawn")
+    with context.Pool(workers) as pool:
+        yield from pool.imap_unordered(run_job, jobs)
+
+
+def _json_default(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f"cannot serialize {type(value).__name__}")
+
+
+def summarize(records: list[dict]) -> list[dict]:
+    """One row per (variant, scene type) with D1's and D2's rates."""
+    groups = defaultdict(list)
+    for record in records:
+        groups[(record["variant"], record["scene_type"])].append(record)
+
+    rows = []
+    for (variant, scene_type), group in sorted(groups.items()):
+        trials = len(group)
+        successes = sum(r["outcome"] == "success" for r in group)
+        oracle_runs = _measured(group, "false_blocked")
+        unknown_checks = _measured(group, "blocked_by_unknown")
+        executed = _measured(group, "touched_target_before_close")
+        rows.append(
+            {
+                "variant": variant,
+                "scene_type": scene_type,
+                "trials": trials,
+                "success": successes,
+                "success_interval": wilson_interval(successes, trials),
+                "collisions": sum(bool(r.get("collided")) for r in group),
+                "false_free": sum(bool(r.get("false_free")) for r in group),
+                "false_blocked": sum(r["false_blocked"] for r in oracle_runs),
+                "oracle_runs": len(oracle_runs),
+                "median_clamp_min_share": _median_of(group, "clamp_min_share"),
+                "median_clamp_max_share": _median_of(group, "clamp_max_share"),
+                "blocked_by_unknown": sum(r["blocked_by_unknown"] for r in unknown_checks),
+                "unknown_checks": len(unknown_checks),
+                "early_touches": sum(r["touched_target_before_close"] for r in executed),
+                "executed": len(executed),
+                "outcomes": dict(Counter(r["outcome"] for r in group)),
+                "median_seconds": float(np.median([r["seconds"] for r in group])),
+            }
+        )
+    return rows
+
+
+def _measured(records: list[dict], key: str) -> list[dict]:
+    """The records that have a value for key: not every trial gets every measurement."""
+    return [r for r in records if r.get(key) is not None]
+
+
+def _median_of(records: list[dict], key: str) -> float | None:
+    values = [r[key] for r in _measured(records, key)]
+    return float(np.median(values)) if values else None
+
+
+def _percent(share: float | None) -> str:
+    return "-" if share is None else f"{share:.0%}"
+
+
+def format_summary(rows: list[dict]) -> str:
+    columns = [
+        "variant", "scenes", "n", "success", "95% interval",
+        "collided", "false-free", "false-blocked", "unknown-blocked", "early touch",
+        "at min", "at max", "median s", "outcomes",
+    ]
+    table = [columns]
+    for row in rows:
+        low, high = row["success_interval"]
+        table.append(
+            [
+                row["variant"],
+                row["scene_type"],
+                str(row["trials"]),
+                f"{row['success'] / row['trials']:.0%}",
+                f"{low:.0%} to {high:.0%}",
+                str(row["collisions"]),
+                str(row["false_free"]),
+                f"{row['false_blocked']} of {row['oracle_runs']}",
+                f"{row['blocked_by_unknown']} of {row['unknown_checks']}",
+                f"{row['early_touches']} of {row['executed']}",
+                _percent(row["median_clamp_min_share"]),
+                _percent(row["median_clamp_max_share"]),
+                f"{row['median_seconds']:.1f}",
+                ", ".join(f"{name} {count}" for name, count in sorted(row["outcomes"].items())),
+            ]
+        )
+    widths = [max(len(line[column]) for line in table) for column in range(len(columns))]
+    return "\n".join(
+        "  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip() for line in table
+    )
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--variants", nargs="+", default=["default"], choices=sorted(VARIANTS))
+    parser.add_argument("--scene-types", nargs="+", default=["open", "hidden", "beside"], choices=sorted(SCENE_TYPES))
+    parser.add_argument("--trials", type=int, default=20, help="seeds per variant and scene type")
+    parser.add_argument("--first-seed", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=1, help="parallel processes")
+    parser.add_argument("--no-oracle", action="store_true", help="skip the false-blocked oracle")
+    parser.add_argument("--out", type=Path, help="JSON-lines output (default: results/eval-<time>.jsonl)")
+    parser.add_argument("--summarize", type=Path, help="only summarize an existing JSON-lines file")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
+    if args.summarize:
+        records = [json.loads(line) for line in args.summarize.read_text().splitlines() if line]
+        print(format_summary(summarize(records)))
+        return
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    out_path = args.out or Path("results") / f"eval-{stamp}.jsonl"
+    jobs = [
+        Job(variant, scene_type, seed, run_oracle=not args.no_oracle)
+        for variant in args.variants
+        for scene_type in args.scene_types
+        for seed in range(args.first_seed, args.first_seed + args.trials)
+    ]
+    print(f"{len(jobs)} trials, writing {out_path}", flush=True)
+    records = run_jobs(jobs, out_path, args.workers)
+    print()
+    print(format_summary(summarize(records)))
+
+
+if __name__ == "__main__":
+    main()

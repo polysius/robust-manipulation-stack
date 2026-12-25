@@ -1,0 +1,152 @@
+"""Every tunable number in one place, grouped by module.
+
+Defaults follow docs/decisions.md. The switches that D1 to D3 ask evaluation
+to ablate (unknown policy, D2's rules, the sampler, the pre-grasp share) live
+here so a trial can flip them without touching code.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+
+
+@dataclass
+class WorkspaceConfig:
+    """The box the map covers (D2's cell model): the Panda's reach around its base."""
+
+    box_min: tuple[float, float, float] = (-0.30, -0.80, -0.05)
+    box_max: tuple[float, float, float] = (1.00, 0.80, 1.20)
+    # The table, as a box: center and half sizes. Its top is at z = 0.
+    table_center: tuple[float, float, float] = (0.55, 0.0, -0.02)
+    table_half_size: tuple[float, float, float] = (0.40, 0.60, 0.02)
+    # The arm starts each trial here, upright and above the camera's view, so that
+    # its own shadow does not cover the table. D2 blocks unknown space, and
+    # Menagerie's home pose holds the hand over the table, where its shadow cut off
+    # every path down to the objects. Bin-picking cells park the arm the same way.
+    arm_start_qpos: tuple[float, ...] = (0.0, -0.3, 0.0, -0.6, 0.0, 0.9, 0.785)
+
+
+@dataclass
+class CameraConfig:
+    """A fixed depth camera looking at the table from the far side (D1, D2).
+
+    This is the primary camera, and by default the only one (D4). `extra_views`
+    mounts more fixed cameras with the same sensor to see into its shadows.
+    """
+
+    position: tuple[float, float, float] = (1.45, 0.0, 0.80)
+    target: tuple[float, float, float] = (0.50, 0.0, 0.0)
+    fovy_degrees: float = 58.0  # vertical field of view, close to a RealSense D435 depth stream
+    width: int = 640
+    height: int = 480
+    min_range: float = 0.10
+    max_range: float = 2.50
+    # Axial noise: sigma = base + quadratic * (depth - reference)^2, a Kinect-style fit (D4).
+    noise_base: float = 0.0012
+    noise_quadratic: float = 0.0019
+    noise_reference_depth: float = 0.40
+    dropout_fraction: float = 0.01
+    quantization: float = 0.002
+    frames: int = 5  # D1: a fixed frame count, so the map's evidence is comparable across trials
+    # Mixed pixels at depth edges: a share of pixels next to a depth jump take a value in between.
+    edge_artifact_fraction: float = 0.3
+    edge_jump: float = 0.03  # meters of depth change that count as an edge
+    # The driver's flying-pixel filter drops pixels whose depth jumps more than this
+    # from a neighbor; 0 turns it off. Neighbors on the table differ by a few
+    # millimeters even at grazing angles, mixed pixels by several centimeters.
+    flying_pixel_jump: float = 0.02
+    # Camera pose error drawn once per trial (D4 red team): the largest real error for a fixed camera.
+    extrinsic_position_sigma: float = 0.005
+    extrinsic_rotation_sigma_degrees: float = 0.5
+    # Correct each camera's pose against the table top and the robot's own body.
+    self_calibrate: bool = False
+    # One (position, target) pair per additional fixed camera.
+    extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
+
+    def views(self) -> list[CameraConfig]:
+        """One single-camera config per camera, the primary first."""
+        poses = [(self.position, self.target), *self.extra_views]
+        return [replace(self, position=position, target=target, extra_views=()) for position, target in poses]
+
+
+@dataclass
+class MapConfig:
+    """OctoMap parameters (its defaults) and the D1 and D2 switches."""
+
+    resolution: float = 0.01
+    prob_hit: float = 0.7
+    prob_miss: float = 0.4
+    clamp_min: float = 0.1192
+    clamp_max: float = 0.971
+    occupancy_threshold: float = 0.5  # D1 v1
+    unknown_policy: str = "occupied"  # D2: "occupied" or "free"
+    robot_filter: bool = True  # D2 rule: free the robot's padded body at the start state
+    cell_model: bool = True  # D2 rule: static cell model, out-of-view space free
+    grasp_exception: bool = True  # D2 exception: fingers may enter the target's shadow
+    # A loosening of D2 under evaluation: during approach, closing and lift the fingers
+    # (not the hand or arm) may enter any unknown voxel. Part of the grasp exception,
+    # so it does nothing with that switched off.
+    fingers_enter_unknown: bool = False
+    link_padding: float = 0.01  # D1: meters added to every collision sphere
+
+
+@dataclass
+class PlannerConfig:
+    """The joint-space PRM and its samplers (D3). Every sampler uses the same node-check policy."""
+
+    sampler: str = "uniform"  # "uniform", "cell" or "halton"
+    num_samples: int = 2000
+    k_neighbors: int = 12
+    # A fallback batch, as a share of num_samples, drawn near a query's start and goal (the
+    # pre-grasp and post-lift ends) when the roadmap has no route between them (D3). 0 turns it off.
+    end_bias_share: float = 0.25
+    end_bias_sigma: float = 0.15  # radians
+    edge_step: float = 0.03  # radians, largest joint change between collision checks on an edge
+    cell_retries: int = 5  # draws per cell; the sampler logs each cell's free fraction
+    # Budgets count collision checks, not seconds, so results do not depend on machine load.
+    max_collision_checks: int = 200_000  # per query
+    time_budget: float = 60.0  # seconds per query, a safety stop only
+    seed: int = 0
+
+
+@dataclass
+class GraspConfig:
+    """PCA grasp candidates around the target's principal axes."""
+
+    max_opening: float = 0.08  # Panda hand stroke
+    finger_depth: float = 0.04  # distance from the TCP back to the palm along the approach
+    downsample_voxel: float = 0.005  # even out point density before PCA (reframe, OBBTree)
+    num_rolls: int = 4
+    num_depths: int = 3
+    num_approach_tilts: int = 3
+    pregrasp_distance: float = 0.10
+    # How grasps are proposed: "ranked" (sampled around the principal axes, best
+    # first), or for evaluation "unranked" (the same candidates in random order)
+    # or "centroid" (the naive single grasp).
+    strategy: str = "ranked"
+
+
+@dataclass
+class RegraspConfig:
+    """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
+
+    max_attempts: int = 1
+    # Meters between the fingers at or below which they hold nothing: closed on air
+    # they meet, and the thinnest wall in the object set (the mug's) is thicker.
+    empty_width: float = 0.002
+    # A new candidate this close to a failed one, in TCP position and in both the
+    # approach and closing directions, is skipped: the calibration error is still
+    # the same, so nearly the same grasp would fail the same way. The angle takes in
+    # the generator's neighboring tilts and rolls, which step by 15 degrees.
+    skip_distance: float = 0.02
+    skip_angle_degrees: float = 20.0
+
+
+@dataclass
+class StackConfig:
+    workspace: WorkspaceConfig = field(default_factory=WorkspaceConfig)
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    map: MapConfig = field(default_factory=MapConfig)
+    planner: PlannerConfig = field(default_factory=PlannerConfig)
+    grasp: GraspConfig = field(default_factory=GraspConfig)
+    regrasp: RegraspConfig = field(default_factory=RegraspConfig)
