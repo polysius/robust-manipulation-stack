@@ -54,8 +54,13 @@ VARIANTS = {
     "sampler-halton": _with_planner(sampler="halton"),
 }
 
-# D2's hidden-obstacle scenes put an object behind a taller one; open scenes do not.
-SCENE_TYPES = {"hidden": True, "open": False}
+# Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
+# taller one; beside scenes also stand the target next to it, where D2 matters.
+SCENE_TYPES = {
+    "open": {"hidden_obstacle": False},
+    "hidden": {"hidden_obstacle": True},
+    "beside": {"hidden_obstacle": True, "target_beside_hidden": True},
+}
 
 
 @dataclass(frozen=True)
@@ -84,9 +89,7 @@ def run_job(job: Job) -> dict:
     started = time.perf_counter()
     try:
         config = VARIANTS[job.variant](StackConfig())
-        spec = sample_scene_spec(
-            np.random.default_rng(job.seed), config, hidden_obstacle=SCENE_TYPES[job.scene_type]
-        )
+        spec = sample_scene_spec(np.random.default_rng(job.seed), config, **SCENE_TYPES[job.scene_type])
         record["target"] = spec.target
         # A separate stream for noise and sampling, so variants share each scene exactly.
         trial_rng = np.random.default_rng([job.seed, 1])
@@ -204,7 +207,7 @@ def format_summary(rows: list[dict]) -> str:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--variants", nargs="+", default=["default"], choices=sorted(VARIANTS))
-    parser.add_argument("--scene-types", nargs="+", default=["hidden", "open"], choices=sorted(SCENE_TYPES))
+    parser.add_argument("--scene-types", nargs="+", default=["open", "hidden", "beside"], choices=sorted(SCENE_TYPES))
     parser.add_argument("--trials", type=int, default=20, help="seeds per variant and scene type")
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=1, help="parallel processes")

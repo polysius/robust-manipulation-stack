@@ -9,6 +9,7 @@ from robust_manipulation.sim.scene import (
     ObjectPlacement,
     SceneSpec,
     build_scene,
+    footprint_radius,
     sample_scene_spec,
     visible_share,
     world_vertices,
@@ -67,3 +68,22 @@ def test_sampled_scenes_hide_an_object_but_not_the_target(seed):
     for placement in spec.placements:
         low = world_vertices(placement)[:, :2].min(axis=0)
         assert low[0] > config.workspace.table_center[0] - config.workspace.table_half_size[0]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_beside_scenes_stand_the_target_next_to_the_hidden_object(seed):
+    config = StackConfig()
+    spec = sample_scene_spec(np.random.default_rng(seed), config, target_beside_hidden=True)
+    occluder, hidden = spec.placements[:2]
+    target = next(p for p in spec.placements if p.name == spec.target)
+
+    assert visible_share(hidden, [occluder], config.camera) == 0.0
+    others = [p for p in spec.placements if p is not target]
+    assert visible_share(target, others, config.camera) >= 0.5
+    gap = np.linalg.norm(np.subtract(target.xy, hidden.xy)) - footprint_radius(target) - footprint_radius(hidden)
+    assert 0.02 <= gap <= 0.04 + 1e-9
+
+
+def test_beside_scenes_need_a_hidden_object():
+    with pytest.raises(ValueError):
+        sample_scene_spec(np.random.default_rng(0), StackConfig(), hidden_obstacle=False, target_beside_hidden=True)

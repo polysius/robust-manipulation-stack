@@ -64,7 +64,7 @@ class TrialResult:
     false_free: bool = False  # a path the stack planned collides in the true scene
     false_blocked: bool | None = None  # None unless the oracle ran
     candidates: int = 0
-    reachable: int = 0
+    reachable: int = 0  # reachable grasps found, up to MAX_PLANNED_GRASPS
     plan_stats: list[dict] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -131,7 +131,11 @@ def run_trial(
             perception.target_points, grasp_config, perception.frames[-1].camera_position
         )
         ranked = rank_candidates(candidates, perception.target_points, rng, config=grasp_config)
-        reachable = reachable_grasps(ranked, robot, transit_checker, approach_checker, q_start)
+        # Only the first few are planned, so the filter stops there instead of
+        # solving IK for every candidate.
+        reachable = reachable_grasps(
+            ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
+        )
     result = TrialResult("no_grasp", candidates=len(candidates), reachable=len(reachable), timings=timings)
     if not reachable:
         return result
@@ -237,7 +241,7 @@ def plan_first_feasible_grasp(
     """Try the reachable grasps in rank order; return the first that plans end to end."""
     table_top = config.workspace.table_center[2] + config.workspace.table_half_size[2]
     held_object = _held_object_points(perception.voxels, grids.target_region, table_top)
-    for index, (candidate, q_pregrasp, q_grasp) in enumerate(reachable[:MAX_PLANNED_GRASPS]):
+    for index, (candidate, q_pregrasp, q_grasp) in enumerate(reachable):
         transit = planner.query(q_start, q_pregrasp, transit_checker)
         result.plan_stats.append({"grasp": index, "query": "transit", **transit.stats})
         if not transit.solved or not approach_checker.is_edge_valid(q_pregrasp, q_grasp):

@@ -378,6 +378,10 @@ def _overlaps(candidate: ObjectPlacement, placed: list[ObjectPlacement]) -> bool
     )
 
 
+def _within_reach(xy: tuple[float, float]) -> bool:
+    return _REACH_X[0] <= xy[0] <= _REACH_X[1] and _REACH_Y[0] <= xy[1] <= _REACH_Y[1]
+
+
 def _random_xy(rng: np.random.Generator) -> tuple[float, float]:
     return (float(rng.uniform(*_REACH_X)), float(rng.uniform(*_REACH_Y)))
 
@@ -425,8 +429,23 @@ def _hidden_pair(
     raise RuntimeError("could not place a hidden object; check the camera pose")
 
 
+def _beside(
+    anchor: ObjectPlacement, placement: ObjectPlacement, rng: np.random.Generator, camera: CameraConfig
+) -> tuple[float, float]:
+    """A spot for `placement` next to `anchor`, across the camera's line of sight.
+
+    The footprints end up 2 to 4 cm apart: a finger reaching into that gap, which
+    the camera cannot see, would hit the anchor.
+    """
+    toward_camera = np.subtract(camera.position[:2], anchor.xy)
+    across = np.array([-toward_camera[1], toward_camera[0]]) / np.linalg.norm(toward_camera)
+    side = rng.choice([-1.0, 1.0])
+    distance = footprint_radius(anchor) + footprint_radius(placement) + _GAP + rng.uniform(0.0, 0.02)
+    return tuple(float(v) for v in np.add(anchor.xy, side * distance * across))
+
+
 def _try_sample(
-    rng: np.random.Generator, camera: CameraConfig, hidden_obstacle: bool
+    rng: np.random.Generator, camera: CameraConfig, hidden_obstacle: bool, target_beside_hidden: bool
 ) -> SceneSpec | None:
     placed = list(_hidden_pair(rng, camera)) if hidden_obstacle else []
     total = int(rng.integers(3, 7))
@@ -443,7 +462,13 @@ def _try_sample(
     used = {p.name for p in placed}
     target_name = str(rng.choice([n for n in TARGET_CANDIDATES if n not in used]))
     target = ObjectPlacement(target_name, "ycb", (0.0, 0.0), float(rng.uniform(-np.pi, np.pi)))
-    if not place(target):
+    if target_beside_hidden:
+        hidden = placed[1]
+        target.xy = _beside(hidden, target, rng, camera)
+        if _overlaps(target, [placed[0]]) or not _within_reach(target.xy):
+            return None
+        placed.append(target)
+    elif not place(target):
         return None
 
     used.add(target_name)
@@ -461,15 +486,22 @@ def _try_sample(
 
 
 def sample_scene_spec(
-    rng: np.random.Generator, config: StackConfig, hidden_obstacle: bool = True
+    rng: np.random.Generator,
+    config: StackConfig,
+    hidden_obstacle: bool = True,
+    target_beside_hidden: bool = False,
 ) -> SceneSpec:
     """A random reachable tabletop scene with a visible, graspable target.
 
     Holds 3 to 6 YCB objects plus up to two primitives. With `hidden_obstacle`,
     the first two placements are an occluder and an object it hides from the camera.
+    With `target_beside_hidden` as well, the target stands next to the hidden
+    object, so a grasp that treats the unseen gap as free can hit it (D2).
     """
+    if target_beside_hidden and not hidden_obstacle:
+        raise ValueError("target_beside_hidden needs a hidden obstacle")
     for _ in range(_MAX_ATTEMPTS):
-        spec = _try_sample(rng, config.camera, hidden_obstacle)
+        spec = _try_sample(rng, config.camera, hidden_obstacle, target_beside_hidden)
         if spec is not None:
             return spec
     raise RuntimeError("could not sample a scene")
