@@ -287,6 +287,14 @@ def _settle(model: mujoco.MjModel, data: mujoco.MjData) -> None:
     mujoco.mj_forward(model, data)
 
 
+def _park_arm(model: mujoco.MjModel, data: mujoco.MjData, arm_qpos) -> None:
+    """Put the arm at arm_qpos and aim its position servos there, so it stays."""
+    # Menagerie names joint i's servo "actuator<i>".
+    for number, (name, value) in enumerate(zip(ARM_JOINT_NAMES, arm_qpos), start=1):
+        data.qpos[model.joint(name).qposadr[0]] = value
+        data.ctrl[model.actuator(f"actuator{number}").id] = value
+
+
 def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
     """Compile the scene, reset the arm to its home pose and let the objects settle."""
     names = [p.name for p in spec.placements]
@@ -308,6 +316,7 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
     data = mujoco.MjData(model)
 
     mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    _park_arm(model, data, config.workspace.arm_start_qpos)
     # The home keyframe predates the objects, so their poses come from the placements.
     for placement in spec.placements:
         address = model.body(placement.name).jntadr[0]

@@ -19,6 +19,11 @@ class WorkspaceConfig:
     # The table, as a box: center and half sizes. Its top is at z = 0.
     table_center: tuple[float, float, float] = (0.55, 0.0, -0.02)
     table_half_size: tuple[float, float, float] = (0.40, 0.60, 0.02)
+    # The arm starts each trial here, upright and above the camera's view, so that
+    # its own shadow does not cover the table. D2 blocks unknown space, and
+    # Menagerie's home pose holds the hand over the table, where its shadow cut off
+    # every path down to the objects. Bin-picking cells park the arm the same way.
+    arm_start_qpos: tuple[float, ...] = (0.0, -0.3, 0.0, -0.6, 0.0, 0.9, 0.785)
 
 
 @dataclass

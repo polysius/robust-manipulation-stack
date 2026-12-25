@@ -15,6 +15,9 @@ pytestmark = pytest.mark.sim
 
 TOP_DOWN = np.diag([1.0, -1.0, -1.0])  # TCP z down, fingers closing along world y
 CAN = "005_tomato_soup_can"
+# Menagerie's home pose, hand over the table: a seed from which the unconstrained
+# IK below stays inside the joint limits.
+IK_SEED = np.array([0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853])
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +71,7 @@ def top_down_path(scene, xy, heights, q_seed):
 
 def grasp_the_can(scene, executor):
     xy = scene.data.xipos[scene.target_body_id][:2].copy()
-    above = top_down_path(scene, xy, [0.25], scene.arm_qpos)
+    above = top_down_path(scene, xy, [0.25], IK_SEED)
     # The hand's palm sits 4 cm above the TCP, so grasp high enough to clear the 10 cm can.
     down = top_down_path(scene, xy, np.linspace(0.22, 0.07, 9), above[-1])
     approach = executor.follow(np.vstack([above, down]))
@@ -87,7 +90,7 @@ def test_free_path_finishes_without_contact(scene):
 
 
 def test_driving_into_the_table_is_reported(scene):
-    path = top_down_path(scene, (0.45, 0.3), [0.2, 0.03, -0.02], scene.arm_qpos)
+    path = top_down_path(scene, (0.45, 0.3), [0.2, 0.03, -0.02], IK_SEED)
 
     result = Executor(scene).follow(path)
 

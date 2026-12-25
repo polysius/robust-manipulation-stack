@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 
 def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:
@@ -20,3 +21,28 @@ def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:
     sums = np.zeros((len(counts), 3))
     np.add.at(sums, voxel_of_point.ravel(), points)
     return sums / counts[:, None]
+
+
+# The statistical outlier test of PCL's StatisticalOutlierRemoval. These values
+# remove the flying pixels around a YCB foam brick and keep its faces.
+OUTLIER_NEIGHBORS = 8
+OUTLIER_STD_RATIO = 2.0
+
+
+def remove_statistical_outliers(
+    points: np.ndarray, neighbors: int = OUTLIER_NEIGHBORS, std_ratio: float = OUTLIER_STD_RATIO
+) -> np.ndarray:
+    """Drop points whose mean distance to their neighbors is unusually large.
+
+    A depth camera mixes foreground and background depth at an object's
+    silhouette, which leaves flying pixels between the object and whatever is
+    behind it. They are sparse, so their neighbors are far away. Left in, they
+    stretch the object's extents past what the gripper can close around.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if len(points) <= neighbors:
+        return points
+    distances, _ = cKDTree(points).query(points, k=neighbors + 1)
+    mean_distance = distances[:, 1:].mean(axis=1)  # column 0 is the point itself
+    limit = mean_distance.mean() + std_ratio * mean_distance.std()
+    return points[mean_distance <= limit]

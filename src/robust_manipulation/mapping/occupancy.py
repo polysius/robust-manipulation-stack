@@ -30,6 +30,8 @@ class OccupancyMap:
         self._tree.setOccupancyThres(map_config.occupancy_threshold)
 
         self._origin, self._shape = _grid_over_box(workspace_config, map_config.resolution)
+        self._box_max = self._origin + np.array(self._shape) * self.resolution
+        self._origin_key = np.rint(self._origin / self.resolution).astype(np.int64)
 
     def insert(self, frame: SensorFrame, max_range: float = CameraConfig.max_range) -> None:
         """Integrate one depth image.
@@ -48,51 +50,85 @@ class OccupancyMap:
         points = _one_point_per_voxel(np.asarray(frame.points, dtype=np.float64), self.resolution)
         ranges = np.linalg.norm(points - origin, axis=1)
         hits = points[ranges <= max_range]
-        beyond_range = points[ranges > max_range]
 
-        clear_only = np.asarray(frame.free_ray_endpoints, dtype=np.float64).reshape(-1, 3)
-        clear_only = _one_point_per_voxel(np.vstack([clear_only, beyond_range]), self.resolution)
+        free_rays = np.vstack(
+            [np.asarray(frame.free_ray_endpoints, dtype=np.float64).reshape(-1, 3), points[ranges > max_range]]
+        )
+        # The map is only read inside the box, so a clear ray is cut where it leaves
+        # the box. Rays fan out from the camera, so thinning them to one per voxel at
+        # that far end drops only rays whose voxels another ray already clears.
+        free_rays = self._cut_to_box(origin, _shorten(origin, free_rays, max_range))
+        free_rays = _one_point_per_voxel(free_rays, self.resolution)
+
+        # Mark the voxels the rays pass on a dense grid over the box: a scatter
+        # per sample, where collecting and deduplicating keys would need a sort.
+        passed = np.zeros(self._shape, dtype=bool)
+        self._mark_along_rays(passed, origin, hits, stop_short=0.0)
+        # Stop one voxel short, so the surface that ended the ray is not cleared.
+        self._mark_along_rays(passed, origin, free_rays, stop_short=self.resolution)
 
         hit_keys = _voxel_keys(hits, self.resolution)
-        free_keys = np.vstack(
-            [
-                self._keys_along_rays(origin, hits, max_range, stop_short=0.0),
-                # Stop one voxel short, so the surface that ended the ray is not cleared.
-                self._keys_along_rays(origin, clear_only, max_range, stop_short=self.resolution),
-            ]
-        )
-        free_keys = _unique_rows(free_keys)
-        free_keys = free_keys[~_rows_in(free_keys, hit_keys)]
+        hit_index = hit_keys - self._origin_key
+        in_box = np.all((hit_index >= 0) & (hit_index < self._shape), axis=1)
+        passed[tuple(hit_index[in_box].T)] = False  # a hit wins over a miss
+        free_keys = np.argwhere(passed) + self._origin_key
 
         self._tree.updateNodes(self._key_centers(free_keys), False, True)
         self._tree.updateNodes(self._key_centers(hit_keys), True, True)
         self._tree.updateInnerOccupancy()
         self.revision += 1
 
-    def _keys_along_rays(
-        self, origin: np.ndarray, endpoints: np.ndarray, max_range: float, stop_short: float
-    ) -> np.ndarray:
-        """Unique voxel keys the rays from origin pass through before their end.
+    def _box_span(self, origin: np.ndarray, endpoints: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Unit directions of the rays and the distances where each enters and leaves the box.
+
+        The slab method: a ray is inside the box where it is inside all three
+        pairs of parallel planes. A ray that misses the box gets enter >= leave.
+        """
+        vectors = endpoints - origin
+        lengths = np.maximum(np.linalg.norm(vectors, axis=1), 1e-12)
+        directions = vectors / lengths[:, None]
+        # A tiny stand-in for a zero component keeps the division finite; the ray
+        # then reads as inside that slab everywhere or nowhere, as it should.
+        safe = np.where(directions == 0, 1e-12, directions)
+        to_lower = (self._origin - origin) / safe
+        to_upper = (self._box_max - origin) / safe
+        enter = np.maximum(np.minimum(to_lower, to_upper).max(axis=1), 0.0)
+        leave = np.minimum(np.maximum(to_lower, to_upper).min(axis=1), lengths)
+        return directions, enter, leave
+
+    def _cut_to_box(self, origin: np.ndarray, endpoints: np.ndarray) -> np.ndarray:
+        """Each ray ended where it leaves the box; rays that miss the box are dropped."""
+        if len(endpoints) == 0:
+            return endpoints.reshape(0, 3)
+        directions, enter, leave = self._box_span(origin, endpoints)
+        crosses = leave > enter
+        return origin + directions[crosses] * leave[crosses, None]
+
+    def _mark_along_rays(
+        self, passed: np.ndarray, origin: np.ndarray, endpoints: np.ndarray, stop_short: float
+    ) -> None:
+        """Set passed[i, j, k] for each box voxel a ray from origin passes before its end.
 
         Samples every half voxel, which can skip a voxel the ray only grazes at
         a corner; such a voxel stays unknown, which errs toward blocking.
         """
         step = self.resolution / 2
-        keys = [np.zeros((0, 3), dtype=np.int64)]
         for chunk in np.array_split(endpoints, max(1, len(endpoints) // 2000)):
             if len(chunk) == 0:
                 continue
-            vectors = chunk - origin
-            lengths = np.linalg.norm(vectors, axis=1)
-            directions = vectors / lengths[:, None]
-            # The hit voxel itself is removed later; stopping half a step early keeps
+            directions, starts, leaves = self._box_span(origin, chunk)
+            # The hit voxel itself is unmarked later; stopping half a step early keeps
             # rounding from sampling past the endpoint.
-            stops = np.minimum(lengths, max_range) - stop_short - step / 2
-            distances = np.arange(0.0, stops.max() + step, step)
+            stops = leaves - stop_short - step / 2
+            if not np.any(stops > starts):
+                continue
+            distances = np.arange(starts.min(), stops.max() + step, step)
             samples = origin + directions[:, None, :] * distances[None, :, None]
-            inside = distances[None, :] < stops[:, None]
-            keys.append(_unique_rows(_voxel_keys(samples[inside], self.resolution)))
-        return _unique_rows(np.vstack(keys))
+            inside = (distances[None, :] >= starts[:, None]) & (distances[None, :] < stops[:, None])
+            index = _voxel_keys(samples[inside], self.resolution) - self._origin_key
+            # Samples on the box faces can round one voxel outside it.
+            index = np.clip(index, 0, np.array(self._shape) - 1)
+            passed[tuple(index.T)] = True
 
     def _key_centers(self, keys: np.ndarray) -> np.ndarray:
         return (keys + 0.5) * self.resolution
@@ -144,6 +180,13 @@ class OccupancyMap:
         )
 
 
+def _shorten(origin: np.ndarray, endpoints: np.ndarray, max_range: float) -> np.ndarray:
+    """Rays longer than max_range cut back to it, as OctoMap does for its rays."""
+    vectors = endpoints - origin
+    lengths = np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+    return origin + vectors * np.minimum(1.0, max_range / lengths)
+
+
 def _voxel_keys(points: np.ndarray, resolution: float) -> np.ndarray:
     """Integer voxel coordinates; OctoMap's voxel boundaries sit at multiples of the resolution."""
     return np.floor(np.asarray(points).reshape(-1, 3) / resolution).astype(np.int64)
@@ -158,34 +201,15 @@ def _one_point_per_voxel(points: np.ndarray, resolution: float) -> np.ndarray:
     return points[np.sort(first)]
 
 
-# Voxel keys are packed into one int64 (21 bits per axis) so that sorting and
-# set operations run on plain integers instead of rows, which is much faster.
+# Voxel keys are packed into one int64 (21 bits per axis) so that np.unique
+# runs on plain integers instead of rows, which is much faster.
 _KEY_BITS = 21
 _KEY_OFFSET = 1 << (_KEY_BITS - 1)  # keys from about -1e6 to 1e6 voxels: 10 km at 1 cm
-_KEY_MASK = (1 << _KEY_BITS) - 1
 
 
 def _pack(keys: np.ndarray) -> np.ndarray:
     shifted = keys + _KEY_OFFSET
     return (shifted[:, 0] << (2 * _KEY_BITS)) | (shifted[:, 1] << _KEY_BITS) | shifted[:, 2]
-
-
-def _unpack(packed: np.ndarray) -> np.ndarray:
-    columns = [(packed >> (2 * _KEY_BITS)) & _KEY_MASK, (packed >> _KEY_BITS) & _KEY_MASK, packed & _KEY_MASK]
-    return np.column_stack(columns) - _KEY_OFFSET
-
-
-def _unique_rows(keys: np.ndarray) -> np.ndarray:
-    if len(keys) == 0:
-        return keys.reshape(0, 3)
-    return _unpack(np.unique(_pack(keys)))
-
-
-def _rows_in(keys: np.ndarray, other: np.ndarray) -> np.ndarray:
-    """Mask of the rows of keys that also appear in other."""
-    if len(keys) == 0 or len(other) == 0:
-        return np.zeros(len(keys), dtype=bool)
-    return np.isin(_pack(keys), _pack(other))
 
 
 def _grid_over_box(
