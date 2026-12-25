@@ -12,6 +12,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
 - **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
+- **Decide:** whether to turn on camera self-calibration by default. It cuts the pose error against the robot about tenfold and early touches from 21 to 4, and success rose from 65 to 74 of 110 (p of about 0.08), in a simulation that flatters it ("Correcting each camera against the table and the robot").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -385,7 +386,7 @@ Six seeds gained a success and none lost one. The touches still happen about as 
 
 **So the beside gap widened.** Unknown-as-free now succeeds in 37 of 50 beside scenes against D2's 20, and still collides in 5, 4 of them already in the planned path; D2 in none. The collision intervals now touch (0% to 7% against 4% to 21%), where in the second evaluation they did not. Whether that is worth D2's 17 lost scenes is the owner's call, the same one as loosening D2 for the fingers ("Waiting on the owner"). The oracle found a plan in all 16 beside trials D2 rejected.
 
-**What fails now.** With D2, 24 of 110 trials end in a failed grasp. The hand touched the target early in 21 of 89 executed trials, and 9 of those failed against 15 of the 68 without a touch, so early touches no longer explain most failed grasps. Calibration error against the robot remains the measured ceiling ("The grasp approach"). Three changes are being built and measured on these seeds: correcting each camera's pose against the table and the robot's body, regrasping after a failure the gripper detects, and a centroid-grasp baseline for the grasp module.
+**What fails now.** With D2, 24 of 110 trials end in a failed grasp. The hand touched the target early in 21 of 89 executed trials, and 9 of those failed against 15 of the 68 without a touch, so early touches no longer explain most failed grasps. Calibration error against the robot remains the measured ceiling ("The grasp approach"). Three changes were then built and measured on these seeds: correcting each camera's pose against the table and the robot's body, regrasping after a failure the gripper detects, and baselines for the grasp module. Each has its own section below.
 
 ## Fingers in unknown space, end to end
 
@@ -433,6 +434,42 @@ Same 110 seeds as the third evaluation, without the oracle, against its D2 rows 
 No variant collided.
 
 **The grasp module matters; its ranking is not yet shown to.** The centroid grasp lost 31 seeds and gained 1 (exact McNemar p below 0.0001), worse in every scene type. Its losses are mostly no grasp at all: 58 of 110 trials, where the one pose fails IK or the map's check. In the open scenes, 22 of the 26 poses tried were blocked at the grasp pose, 15 of them by links other than the fingers, and 4 at the pre-grasp. Letting it fall back to shallower heights, as the stack's generator does, raises it from 35 to 43 of 110, so the single height explains a part of the gap and the rest of the generator the larger part. Unranked lost 14 and gained 5 (p of about 0.06). The direction favors ranking, mostly through failed grasps in hidden scenes (33 against 24 overall), but at this sample size it is not established.
+
+## Correcting each camera against the table and the robot
+
+Calibration error against the robot was the largest measured cause of failed grasps ("The grasp approach"), and registration cannot remove it, since it lines the cameras up with each other, not with the robot. A cell knows two things without ground truth: its table top is flat at a known height, and its robot has a known shape at the joint angles its encoders report. `mapping/self_calibration.py` (commit 9a88ee1, `CameraConfig.self_calibrate`, off by default) runs point-to-plane ICP of the points seen on the table against z = 0 and of the pixels seen on the robot against the robot's collision hulls posed by forward kinematics, before registration and mapping. A part with fewer than 100 matches sits out, and a correction over 5 cm or 3° is dropped.
+
+Residual pose error over the same 110 trials, as the RMS displacement of points over the object area, median and 90th percentile (`results/self-calibration/residual.jsonl`):
+
+| Camera | Before | Table only | Robot only | Both |
+|---|---|---|---|---|
+| Primary | 13.1 and 24.1 mm | 9.6 and 19.0 mm | 0.9 and 1.8 mm | 1.2 and 2.2 mm |
+| Second | 15.9 and 27.5 mm | 11.1 and 26.7 mm | 0.3 and 0.6 mm | 0.6 and 1.1 mm |
+
+The robot does nearly all the work: links 0 to 2 fill about 7,750 pixels of the primary camera's frame at the start pose. The table alone removes the height error but nothing horizontal, and it leaves the error worse than before in 29 of the primary camera's 110 trials. With both, no camera ended worse than before in any of the 220 calibrations, and the worst residual was 3.9 mm. Adding the table to the robot makes the residual slightly larger; why has not been traced.
+
+Outcomes against the third evaluation's D2 rows, same seeds, at commit a5237d2 before the approach fix (`results/self-calibration/selfcal.jsonl`):
+
+| Scenes | D2 | Self-calibrated | Gained and lost |
+|---|---|---|---|
+| beside (50) | 20 (28% to 54%) | 24 (35% to 61%) | 8 and 4 |
+| hidden (30) | 21 (52% to 83%) | 24 (63% to 90%) | 3 and 0 |
+| open (30) | 24 (63% to 90%) | 26 (70% to 95%) | 4 and 2 |
+| All (110) | 65 (50% to 68%) | 74 (58% to 75%) | 15 and 6 |
+
+No collisions. Early touches fell from 21 of 89 executed trials to 4 of 88, approach corrections from 11 trials to 3, and failed grasps from 24 to 14; trials with no grasp stayed at 20. The success gain is suggestive, not established (exact McNemar p of about 0.08). All six lost trials had a small residual after correction, 0.5 to 1.8 mm. Two of them fail with no calibration error at all, so D2's success there depended on its error; the other four succeed with no error and fail with the small residual, which has not been traced.
+
+With self-calibration on both cameras and registration (`selfcal-twoview.jsonl`), two cameras get 33 of 50 beside scenes and 15 of 20 hidden ones, against 28 and 12 registered without it. That comparison also mixes in the guarded approach, which the registered runs predate. Against one self-calibrated camera, two win in beside scenes (33 against 24) and not in hidden ones (15 against 18 on seeds 0 to 19).
+
+These numbers are optimistic for hardware. The robot model is exactly the geometry the simulated camera renders, the robot's and the table's pixels come from the simulator's labels, and nothing simulates a mesh mismatch, encoder error, an uneven table or depth bias. It adds about 2.3 s per trial with one camera and 4.5 s with two.
+
+## Regrasping after a failed grasp
+
+The reframe lists closed-loop execution as a gap. With `RegraspConfig.max_attempts` above one (commit af0b81c, the `regrasp` variant allows 3, off by default), the robot reads its finger opening after closing and after the lift. At 2 mm or less the fingers hold nothing: closed on air they meet. On a failure it opens the gripper, plans its way back to the start configuration on the transit grid, looks again with the same calibration error, and plans a grasp that is not within 2 cm and 20° of one that failed. If it finds no way back, it stops rather than retrace down beside an object it may have knocked over.
+
+The detector agreed with ground truth after the lift in all 112 attempts its worker measured: 37 failures (10 empty closes, 27 slips) and 75 holds, with a wide margin (failures read at most 1.0 mm, holds at least 32 mm, on a noise-free simulated encoder). It does not see an object dropped during the transfer, which happened in 5 of the 75 holds.
+
+The worker's run, before the approach fix and with a recovery that retraced the paths it came by, got 70 of 110 against D2's 65, gaining 5 and losing none. On the merged code, rerunning the 22 trials whose first grasp failed (`results/regrasp/merged-rerun.jsonl`), 3 beside successes on a second or third attempt (seeds 5, 14 and 26) became failures, which leaves 67 of 110: 2 gains, both in open scenes, and no loss. Why those three changed has not been traced; the merged code differs in the lift after a corrected approach, the way home and the grasp proposal's plumbing, and a later attempt depends on where the first one left the object. Of the 22 retries, 7 found no grasp on the second look: in 4 the first attempt had knocked the mustard bottle onto its side, and in 3 the soup can stood where it was but every remaining grasp was within the skip distance of the failed one or blocked. No trial collided. Regrasping costs about 29 s in each trial that retries. As it stands it is a null result: the detector works, but a second look with the same calibration error rarely finds a grasp that works where the first did not.
 
 ## How these were checked
 
