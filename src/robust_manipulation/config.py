@@ -87,7 +87,7 @@ class GraspConfig:
     """PCA grasp candidates around the target's principal axes."""
 
     max_opening: float = 0.08  # Panda hand stroke
-    finger_depth: float = 0.04  # how far the fingertips reach past the TCP along the approach
+    finger_depth: float = 0.04  # distance from the TCP back to the palm along the approach
     downsample_voxel: float = 0.005  # even out point density before PCA (reframe, OBBTree)
     num_rolls: int = 4
     num_depths: int = 3
