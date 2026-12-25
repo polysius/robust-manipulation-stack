@@ -122,3 +122,35 @@ def test_only_edge_pixels_are_mixed():
     assert set(np.nonzero(changed)[1]) == {4, 5}
     assert changed[:, 4:6].mean() == pytest.approx(config.edge_artifact_fraction, rel=0.15)
     assert np.all((mixed[changed] > 1.0) & (mixed[changed] < 1.5))
+
+
+def test_robot_pixels_and_empty_pixels_become_clear_only_rays(occluded_scene, camera):
+    frame = camera.capture(np.random.default_rng(0))
+    clear = frame.free_ray_endpoints
+    assert len(clear) > 0
+    distances = np.linalg.norm(clear - frame.camera_position, axis=1)
+    # Rays to the robot end at the robot, short of max range; empty pixels end at max range.
+    assert np.any(distances < camera.config.max_range - 0.1)
+    assert np.any(np.isclose(distances, camera.config.max_range))
+    assert np.all(distances <= camera.config.max_range + 1e-9)
+
+
+def test_map_from_a_frame_clears_the_space_in_front_of_the_arm(occluded_scene, camera):
+    """Without clear-only rays, the space between camera and arm would stay unknown."""
+    from robust_manipulation.data import VoxelState
+    from robust_manipulation.mapping import OccupancyMap
+
+    config = StackConfig()
+    occupancy = OccupancyMap(config.map, config.workspace)
+    frame = camera.capture(np.random.default_rng(0))
+    occupancy.insert(frame, max_range=config.camera.max_range)
+    grid = occupancy.to_voxel_grid()
+
+    robot_ids = list(occluded_scene.robot_body_ids)
+    on_robot = np.isin(frame.body_ids, robot_ids) & (frame.depth > 0)
+    rows, cols = np.nonzero(on_robot)
+    pick = len(rows) // 2
+    endpoint = frame.free_ray_endpoints[: on_robot.sum()][pick]
+    in_front = frame.camera_position + 0.8 * (endpoint - frame.camera_position)
+    i, j, k = grid.indices_of(in_front[None])[0]
+    assert grid.states[i, j, k] == VoxelState.FREE

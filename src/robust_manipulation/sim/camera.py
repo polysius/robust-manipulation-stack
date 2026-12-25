@@ -179,7 +179,14 @@ class DepthCamera:
         rotation = error.rotation @ true_rotation
 
         removed = list(self.scene.robot_body_ids) + [int(i) for i in excluded_body_ids]
-        keep = (depth > 0) & ~np.isin(body_ids, removed)
+        on_removed_body = np.isin(body_ids, removed)
+        keep = (depth > 0) & ~on_removed_body
+
+        # Rays that clear space without a hit: up to the robot or a held object,
+        # and up to max range where nothing is within range. A pixel lost to
+        # dropout carries no information, so it clears nothing.
+        removed_endpoints = back_project(depth, self.intrinsics, position, rotation, (depth > 0) & on_removed_body)
+        empty_endpoints = self._max_range_endpoints(clean_depth == 0, position, rotation)
         return SensorFrame(
             depth=depth,
             body_ids=body_ids,
@@ -189,4 +196,20 @@ class DepthCamera:
             points=back_project(depth, self.intrinsics, position, rotation, keep),
             point_body_ids=body_ids[keep].astype(np.int32),
             arm_qpos=self.scene.arm_qpos,
+            free_ray_endpoints=np.vstack([removed_endpoints, empty_endpoints]),
         )
+
+    def _max_range_endpoints(
+        self, mask: np.ndarray, position: np.ndarray, rotation: np.ndarray
+    ) -> np.ndarray:
+        """Points at max range along the rays of the masked pixels."""
+        rows, cols = np.nonzero(mask)
+        directions = np.column_stack(
+            [
+                (cols - self.intrinsics.cx) / self.intrinsics.fx,
+                -(rows - self.intrinsics.cy) / self.intrinsics.fy,
+                -np.ones(len(rows)),
+            ]
+        )
+        directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+        return position + self.config.max_range * directions @ rotation.T

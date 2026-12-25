@@ -174,6 +174,11 @@ class RobotModel(Protocol):
 
     joint_limits: np.ndarray  # (7, 2) lower and upper limit per joint
     finger_sphere_mask: np.ndarray  # (S,) True for spheres on the finger links
+    fixed_sphere_mask: np.ndarray  # (S,) True for spheres on the base link, which never moves
+
+    def self_collides(self, q: np.ndarray) -> bool:
+        """Whether links that are not neighbors in the chain touch at q."""
+        ...
 
     def collision_spheres(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Centers (S, 3) and radii (S,) of the spheres covering the arm at q."""
@@ -200,6 +205,7 @@ class ConfigurationChecker(Protocol):
     """
 
     cache_key: tuple  # changes whenever the answers may change
+    num_checks: int  # configurations checked so far; planning budgets count these
 
     def is_valid(self, q: np.ndarray) -> bool:
         ...
