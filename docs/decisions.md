@@ -277,6 +277,22 @@ Freeing unknown space for the fingers alone had no collisions here, but 6 scenes
 - The hand touched the target before closing in 24 of 74 executed trials. Those grasps failed 8 times in 24, against 7 in 50 without an early touch, so the approach's accuracy is the next thing to improve in grasping.
 - The 2 open-scene trials without a grasp were not blocked by unknown space; the oracle found plans for both, so padding or noisy occupied voxels blocked them.
 
+## D3's sampler study
+
+`results/samplers-50.jsonl`, at commit d085f87, run by `python -m robust_manipulation.evaluation.sampler_study`. Each seed is sensed and mapped once. Every sampler, with the end-biased share at 0.25 and at 0.0, then builds its own roadmap from empty and answers the same two queries, start to pre-grasp and post-lift to drop-off, for the same grasp. A run's cost is the collision checks of the build and both queries to their first solution, with shortcutting off and a failed query counted at the budget. Only 55 of the first 100 narrow-reach seeds had a grasp to plan, so seeds 50 to 99 were added there.
+
+| Scenes | Seeds | Uniform: median checks (IQR) | Cell against uniform: median difference, IQR ratio (95%) | Halton against uniform | Straight edge solved |
+|---|---|---|---|---|---|
+| open | 48 | 5,819 (124) | +2,192 to +2,377, 1.18 to 3.68 | -48 to +50, 0.60 to 1.99 | 89% |
+| hidden | 46 | 5,824 (97) | +2,186 to +2,310, 1.06 to 3.97 | -41 to +35, 0.55 to 1.76 | 95% |
+| narrow | 55 | 5,760 (90) | +2,118 to +2,272, 1.61 to 3.95 | -33 to +34, 0.51 to 1.23 | 98% |
+
+Every query was solved, by every sampler.
+
+**Uniform stays the default under the rule.** Cell-based sampling is worse in both the median and the spread on all three scene types. It needs about 2,200 more checks to place the same 2,000 valid nodes: about 29% of its draws pass, against 43% for uniform, because the retries in mostly blocked cells that "Failure modes" foresaw are spent in the blocked part. Halton is level with uniform. The empty-gap check behaves as predicted: at 2,000 nodes the cell-based sampler's largest gap is about 4% below uniform's and Halton's 2% to 3% below.
+
+**The study says little about the planner.** The straight edge from start to goal solved 89% to 98% of queries, so the roadmap was rarely used; the narrow reach is tight for the hand but not for the arm, which comes down from above. For the same reason the end-biased samples showed only their cost: about 1,000 checks per run, 87% of the checks spent in queries, with no query they rescued. Their worth can only show where a detour is needed. A fourth scene, where a thin post stands in the way of the transfer swing, blocks the straight edge in 49 of 50 transfers; it came after the rule was set, so it is reported beside the three but cannot change the verdict. That run is in progress.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.

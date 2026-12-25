@@ -44,6 +44,14 @@ Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is se
 
 The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy, D1's occupancy thresholds and D3's samplers; `--help` lists them.
 
+```bash
+.venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
+```
+
+The sampler study applies D3's decision rule: every sampler plans the same queries on the same maps, and the report says whether any of them replaces uniform.
+
+Results so far are in `docs/decisions.md`, from "First evaluation" on.
+
 ## Files
 
 - `docs/reframe.md` covers three things. It lists the readings the one-line description could have and which one was chosen. It ranks 11 terms by how much each changes what gets built, each with a confirmed citation. It also covers three neighboring fields, gaps the description leaves open, and two rewrites of the description: one you can say today and one target spec.
