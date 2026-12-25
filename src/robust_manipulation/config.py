@@ -58,6 +58,8 @@ class CameraConfig:
     # Camera pose error drawn once per trial (D4 red team): the largest real error for a fixed camera.
     extrinsic_position_sigma: float = 0.005
     extrinsic_rotation_sigma_degrees: float = 0.5
+    # Correct each camera's pose against the table top and the robot's own body.
+    self_calibrate: bool = False
     # One (position, target) pair per additional fixed camera.
     extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
 

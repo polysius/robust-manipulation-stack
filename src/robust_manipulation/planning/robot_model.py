@@ -96,7 +96,7 @@ def collision_triangles(model: mujoco.MjModel, body_id: int) -> np.ndarray:
     for geom_id in np.flatnonzero(model.geom_bodyid == body_id):
         if model.geom_group[geom_id] != COLLISION_GEOM_GROUP:
             continue
-        vertices, faces = _geom_surface(model, geom_id)
+        vertices, faces = geom_surface(model, geom_id)
         rotation = np.zeros(9)
         mujoco.mju_quat2Mat(rotation, model.geom_quat[geom_id])
         vertices = model.geom_pos[geom_id] + vertices @ rotation.reshape(3, 3).T
@@ -104,7 +104,7 @@ def collision_triangles(model: mujoco.MjModel, body_id: int) -> np.ndarray:
     return np.concatenate(triangles)
 
 
-def _geom_surface(model: mujoco.MjModel, geom_id: int) -> tuple[np.ndarray, np.ndarray]:
+def geom_surface(model: mujoco.MjModel, geom_id: int) -> tuple[np.ndarray, np.ndarray]:
     """Vertices and triangle indices of a mesh or box geom, in the geom frame."""
     geom_type = model.geom_type[geom_id]
     if geom_type == mujoco.mjtGeom.mjGEOM_BOX:

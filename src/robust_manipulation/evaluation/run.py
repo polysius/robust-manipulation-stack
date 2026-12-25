@@ -53,7 +53,7 @@ def _with_camera(**changes):
 SECOND_VIEW = ((0.55, -1.10, 0.80), (0.50, 0.0, 0.0))
 
 # Named changes to the default configuration: D2's policy, D1's threshold sweep,
-# D3's samplers and the second view D2 asks for.
+# D3's samplers, the second view D2 asks for and camera self-calibration.
 VARIANTS = {
     "default": lambda config: config,
     "unknown-free": _with_map(unknown_policy="free"),
@@ -63,6 +63,8 @@ VARIANTS = {
     "sampler-cell": _with_planner(sampler="cell"),
     "sampler-halton": _with_planner(sampler="halton"),
     "two-views": _with_camera(extra_views=(SECOND_VIEW,)),
+    "self-calibrated": _with_camera(self_calibrate=True),
+    "two-views-self-calibrated": _with_camera(extra_views=(SECOND_VIEW,), self_calibrate=True),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

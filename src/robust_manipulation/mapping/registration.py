@@ -10,8 +10,6 @@ camera's own error stays, since nothing here can see it.
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
@@ -19,12 +17,10 @@ from scipy.spatial.transform import Rotation
 from robust_manipulation.config import WorkspaceConfig
 from robust_manipulation.data import SensorFrame
 from robust_manipulation.grasping.cloud import voxel_downsample
-from robust_manipulation.grasping.scoring import estimate_normals
+from robust_manipulation.mapping.rigid import moved, normals_toward, point_to_plane_step
 
 # Thinning evens out the two cameras' densities and averages depth noise over frames.
 _CLOUD_VOXEL = 0.005
-# Enough neighbors that depth noise does not tilt the normals.
-_NORMAL_NEIGHBORS = 20
 # How far apart two points may be and still count as the same surface. The first
 # value covers the largest expected calibration offset; the later ones tighten
 # the match as the clouds close in.
@@ -56,8 +52,8 @@ def register_clouds(
     if min(len(reference), len(moving)) < _MIN_MATCHES:
         return identity
 
-    normals = _normals_toward(reference, reference_viewpoint)
-    moving_normals = _normals_toward(moving, moving_viewpoint)
+    normals = normals_toward(reference, reference_viewpoint)
+    moving_normals = normals_toward(moving, moving_viewpoint)
     tree = cKDTree(reference)
     center = moving.mean(axis=0)
 
@@ -70,7 +66,7 @@ def register_clouds(
             matched = (distance <= max_distance) & (facing >= _MIN_NORMAL_COSINE)
             if np.count_nonzero(matched) < _MIN_MATCHES:
                 return identity
-            step_rotation, step_translation = _point_to_plane_step(
+            step_rotation, step_translation = point_to_plane_step(
                 placed[matched], reference[nearest[matched]], normals[nearest[matched]]
             )
             rotation = step_rotation @ rotation
@@ -93,46 +89,10 @@ def register_frames(
         _cloud_in_box(reference, workspace),
         reference[0].camera_position,
     )
-    return [_moved(frame, rotation, translation) for frame in moving]
+    return [moved(frame, rotation, translation) for frame in moving]
 
 
 def _cloud_in_box(frames: list[SensorFrame], workspace: WorkspaceConfig) -> np.ndarray:
     points = np.vstack([frame.points for frame in frames])
     inside = np.all((points >= workspace.box_min) & (points <= workspace.box_max), axis=1)
     return points[inside]
-
-
-def _moved(frame: SensorFrame, rotation: np.ndarray, translation: np.ndarray) -> SensorFrame:
-    """The frame as seen from a camera pose moved by the rigid motion."""
-    return replace(
-        frame,
-        camera_position=rotation @ frame.camera_position + translation,
-        camera_rotation=rotation @ frame.camera_rotation,
-        points=frame.points @ rotation.T + translation,
-        free_ray_endpoints=frame.free_ray_endpoints @ rotation.T + translation,
-    )
-
-
-def _normals_toward(points: np.ndarray, viewpoint: np.ndarray) -> np.ndarray:
-    """Unit normals turned to face the camera that saw the points."""
-    normals = estimate_normals(points, _NORMAL_NEIGHBORS)
-    away = np.sum(normals * (viewpoint - points), axis=1) < 0
-    normals[away] *= -1
-    return normals
-
-
-def _point_to_plane_step(
-    points: np.ndarray, matches: np.ndarray, normals: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """The small rigid motion that best moves each point onto its match's tangent plane.
-
-    Least squares with the rotation linearized, about the points' centroid so that
-    turning and shifting stay separate. A direction no surface constrains, such
-    as sliding along a lone plane, gets no motion (the minimum-norm solution).
-    """
-    center = points.mean(axis=0)
-    jacobian = np.hstack([np.cross(points - center, normals), normals])
-    residual = np.sum((matches - points) * normals, axis=1)
-    solution = np.linalg.lstsq(jacobian, residual, rcond=1e-3)[0]
-    rotation = Rotation.from_rotvec(solution[:3]).as_matrix()
-    return rotation, solution[3:] + center - rotation @ center
