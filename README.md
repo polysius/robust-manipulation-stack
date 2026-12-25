@@ -1,0 +1,17 @@
+# Robust manipulation stack
+
+A manipulation software stack with three parts: a probabilistic occupancy map, a PRM motion planner with stratified (cell-based) sampling, and grasp synthesis from the principal axes of the object's point cloud. It is meant to work under environmental uncertainty.
+
+There is no code yet. This repository holds the design vocabulary worked out before building.
+
+## Files
+
+- `docs/reframe.md` covers three things. It lists the readings the one-line description could have and which one was chosen. It ranks 11 terms by how much each changes what gets built, each with a confirmed citation. It also covers three neighboring fields, gaps the description leaves open, and two rewrites of the description: one you can say today and one target spec.
+- `docs/sources.md` lists every source cited in the reframe, with the URL that loaded and the exact quote that confirms the term's meaning. It ends with the sources that were cut because they could not be confirmed.
+
+## Open questions
+
+1. Does the planner use the map's occupancy probabilities (a chance-constrained PRM), or a thresholded map?
+2. Does "stratified" mean the sampler (cell-based sampling) or contact modes (a stratified configuration space)? The reframe assumes the sampler.
+3. Should unknown space be treated as free or as occupied?
+4. Which robot, which simulator, and which object set should evaluation use (for example YCB)?
