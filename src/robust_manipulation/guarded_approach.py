@@ -37,6 +37,8 @@ FINGER_SIDES = {"left_finger": 1.0, "right_finger": -1.0}
 class ApproachResult:
     motions: list[ExecutionResult]  # every motion it took, in order
     corrections: int  # how many times the hand backed out and shifted
+    # The way up after closing, ending at the planned lift where the transfer starts.
+    lift_path: np.ndarray
 
 
 def guarded_approach(
@@ -45,19 +47,24 @@ def guarded_approach(
     checker: ConfigurationChecker,
     candidate: GraspCandidate,
     approach_path: np.ndarray,
+    q_lift: np.ndarray,
 ) -> ApproachResult:
     """Follow `approach_path` from the pre-grasp to the grasp, shifting away from early touches.
 
-    A shifted approach is only taken if `checker` finds it free on the map, so a
-    touch never leads the hand into unknown space. Otherwise, and after
-    MAX_CORRECTIONS, the hand goes on to where it was heading.
+    `q_lift` is the planned lift above the grasp. A shift is only taken if `checker`
+    finds the way back out, the way down and the lift from the new grasp all free
+    on the map, so a touch never leads the hand into unknown space. Otherwise, and
+    after MAX_CORRECTIONS, the hand goes on slowly along the line it was on.
     """
     goal = candidate.position
     path = approach_path
+    lift_path = q_lift[None]
     motions = []
     for corrections in range(MAX_CORRECTIONS + 1):
-        guard = TOUCH_FORCE if corrections < MAX_CORRECTIONS else None
-        motion = executor.follow(path, finger_force_limit=guard)
+        if corrections < MAX_CORRECTIONS:
+            motion = executor.follow(path, finger_force_limit=TOUCH_FORCE)
+        else:
+            motion = executor.follow(path, slow=True)
         motions.append(motion)
         position, _ = robot.tcp_pose(motion.final_arm_qpos)
         if not motion.stopped_by or np.linalg.norm(goal - position) < ARRIVED:
@@ -68,14 +75,26 @@ def guarded_approach(
         if len(motion.stopped_by) == 1:
             (finger,) = motion.stopped_by
             shifted_goal = goal + CORRECTION_STEP * FINGER_SIDES[finger] * candidate.rotation[:, 1]
-            retry = _retry_paths(robot, checker, candidate, motion.final_arm_qpos, shifted_goal)
+            retry = _retry_paths(robot, checker, candidate, motion.final_arm_qpos, shifted_goal, q_lift)
         if retry is None:
-            motions.append(executor.follow(path[-1:]))
+            # Slowly, since the finger is pressing on whatever stopped it, and only
+            # along the waypoints still ahead, which the map already found free.
+            ahead = _waypoints_ahead(robot, path, motion.final_arm_qpos, candidate.approach)
+            motions.append(executor.follow(ahead, slow=True))
             break
-        goal, (retreat, path) = shifted_goal, retry
+        goal, (retreat, path, lift_path) = shifted_goal, retry
         # Unguarded: the finger is still touching as the hand starts to back out.
         motions.append(executor.follow(retreat))
-    return ApproachResult(motions, corrections)
+    return ApproachResult(motions, corrections, lift_path)
+
+
+def _waypoints_ahead(
+    robot: RobotModel, path: np.ndarray, q_stopped: np.ndarray, approach: np.ndarray
+) -> np.ndarray:
+    """The waypoints of `path` the hand has not yet passed along the approach axis."""
+    position, _ = robot.tcp_pose(q_stopped)
+    ahead = [q for q in path if (robot.tcp_pose(q)[0] - position) @ approach > 0]
+    return np.array(ahead) if ahead else path[-1:]
 
 
 def _retry_paths(
@@ -84,12 +103,14 @@ def _retry_paths(
     candidate: GraspCandidate,
     q_stopped: np.ndarray,
     goal: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray] | None:
-    """The way out of a touch and the next way down, onto `goal`.
+    q_lift: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """The way out of a touch, the next way down onto `goal`, and the lift from there.
 
     The retreat backs out to the pre-grasp height before it moves across above
-    `goal`, so the hand does not drag the object. None if the map or IK rule
-    either of them out.
+    `goal`, so the hand does not drag the object. The lift rises from `goal` as
+    high as the planned one, then moves across to `q_lift`, where the planned
+    transfer starts. None if the map or IK rule any of them out.
     """
     position, _ = robot.tcp_pose(q_stopped)
     behind = candidate.pregrasp_position
@@ -107,5 +128,10 @@ def _retry_paths(
     path = np.vstack([q_stopped, *legs])
     if not is_path_valid(checker, path):
         return None
+
+    lift_rise = robot.tcp_pose(q_lift)[0] - candidate.position
+    q_up = robot.solve_ik(goal + lift_rise, candidate.rotation, q)
+    if q_up is None or not is_path_valid(checker, np.array([q, q_up, q_lift])):
+        return None
     descent_length = len(legs[-1])
-    return path[1:-descent_length], path[-descent_length:]
+    return path[1:-descent_length], path[-descent_length:], np.array([q_up, q_lift])

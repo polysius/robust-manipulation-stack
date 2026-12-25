@@ -72,20 +72,24 @@ class Executor:
         mujoco.mj_forward(model, scene.data)
         self._rest_heights = scene.data.xipos[:, 2].copy()
 
-    def follow(self, path: np.ndarray, finger_force_limit: float | None = None) -> ExecutionResult:
+    def follow(
+        self, path: np.ndarray, finger_force_limit: float | None = None, slow: bool = False
+    ) -> ExecutionResult:
         """Move through the (K, 7) joint waypoints at a bounded joint speed.
 
         Motion starts from the current command, so a path that does not begin
         there is joined by a straight joint-space segment.
 
         With `finger_force_limit` in newtons, the arm moves slowly and stops where
-        it is as soon as a finger presses on anything harder than that.
+        it is as soon as a finger presses on anything harder than that. With
+        `slow`, it moves at that same speed but does not stop.
         """
         data, dt = self.scene.data, self.scene.model.opt.timestep
         start_time = data.time
         contacts: dict[tuple[int, int], Contact] = {}
         command = data.ctrl[self._arm_actuators].copy()
-        speed = self.max_joint_speed if finger_force_limit is None else _GUARDED_JOINT_SPEED
+        guarded = finger_force_limit is not None
+        speed = _GUARDED_JOINT_SPEED if guarded or slow else self.max_joint_speed
         for waypoint in np.atleast_2d(np.asarray(path, dtype=float)):
             delta = waypoint - command
             steps = max(int(np.ceil(np.abs(delta).max() / speed / dt)), 1)

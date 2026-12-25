@@ -461,11 +461,13 @@ def execute(
 ) -> Execution:
     """Run the plan in simulation."""
     before_close = [executor.open_gripper(), executor.follow(plan.transit_path)]
-    approach = guarded_approach(executor, robot, approach_checker, plan.candidate, plan.approach_path)
+    approach = guarded_approach(
+        executor, robot, approach_checker, plan.candidate, plan.approach_path, plan.q_lift
+    )
     before_close += approach.motions
     from_close = [
         executor.close_gripper(),
-        executor.follow(plan.q_lift[None]),
+        executor.follow(approach.lift_path),
         executor.follow(plan.transfer_path),
     ]
     return Execution(
@@ -480,7 +482,9 @@ def planned_paths_collide(ground_truth: GroundTruth, plan: GraspPlan, step: floa
 
     Contact with the target is allowed from the approach on. Ground truth does
     not move the held object with the hand, so the carried object itself is not
-    checked during transfer.
+    checked during transfer. Corrections the guarded approach makes are not
+    planned motions: the map checks them before they run, and any contact they
+    make counts as a collision during execution.
     """
     approach_and_lift = np.vstack([plan.approach_path, plan.q_lift])
     return (
