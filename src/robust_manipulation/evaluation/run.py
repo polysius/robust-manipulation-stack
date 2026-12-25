@@ -119,6 +119,7 @@ def run_job(job: Job) -> dict:
             "needed_grasp_exception": result.needed_grasp_exception,
             "blocked_by_unknown": result.blocked_by_unknown,
             "touched_target_before_close": result.touched_target_before_close,
+            "approach_corrections": result.approach_corrections,
             "collision_checks": sum(s.get("collision_checks", 0) for s in result.plan_stats),
             "plan_stats": result.plan_stats,
             "timings": result.timings,

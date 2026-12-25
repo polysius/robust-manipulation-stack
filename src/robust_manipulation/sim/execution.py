@@ -26,6 +26,9 @@ _GOAL_TOLERANCE = 0.01  # radians
 _SETTLE_LIMIT = 1.0  # seconds to wait at the end of a path for the servos to arrive
 _GRIPPER_RAMP = 0.5  # seconds; closing gently avoids batting the object away
 _GRIPPER_HOLD = 0.5  # seconds for the grip force to build up
+# Radians per second for motions that stop on touch. The arm travels on a little after
+# it is told to stop: at full speed far enough to shove the object it just touched.
+_GUARDED_JOINT_SPEED = 0.2
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,8 @@ class ExecutionResult:
     final_arm_qpos: np.ndarray = None  # (7,)
     finger_opening: float = 0.0  # distance between the fingers, meters
     duration: float = 0.0  # simulated seconds
+    # Fingers whose contact force ended the motion early; empty if it ran to the end.
+    stopped_by: frozenset[str] = frozenset()
 
 
 class Executor:
@@ -67,24 +72,32 @@ class Executor:
         mujoco.mj_forward(model, scene.data)
         self._rest_heights = scene.data.xipos[:, 2].copy()
 
-    def follow(self, path: np.ndarray) -> ExecutionResult:
+    def follow(self, path: np.ndarray, finger_force_limit: float | None = None) -> ExecutionResult:
         """Move through the (K, 7) joint waypoints at a bounded joint speed.
 
         Motion starts from the current command, so a path that does not begin
         there is joined by a straight joint-space segment.
+
+        With `finger_force_limit` in newtons, the arm moves slowly and stops where
+        it is as soon as a finger presses on anything harder than that.
         """
         data, dt = self.scene.data, self.scene.model.opt.timestep
         start_time = data.time
         contacts: dict[tuple[int, int], Contact] = {}
         command = data.ctrl[self._arm_actuators].copy()
+        speed = self.max_joint_speed if finger_force_limit is None else _GUARDED_JOINT_SPEED
         for waypoint in np.atleast_2d(np.asarray(path, dtype=float)):
             delta = waypoint - command
-            steps = max(int(np.ceil(np.abs(delta).max() / self.max_joint_speed / dt)), 1)
+            steps = max(int(np.ceil(np.abs(delta).max() / speed / dt)), 1)
             velocity = delta / (steps * dt)
             for i in range(1, steps + 1):
                 reference = command + delta * i / steps
                 data.ctrl[self._arm_actuators] = reference + self._servo_lag * velocity
                 self._step(contacts)
+                if finger_force_limit is not None:
+                    stopped_by = self._fingers_pressing(finger_force_limit)
+                    if stopped_by:
+                        return self._stop(contacts, start_time, stopped_by)
             command = waypoint
 
         data.ctrl[self._arm_actuators] = command
@@ -93,6 +106,30 @@ class Executor:
                 break
             self._step(contacts)
         return self._result(contacts, start_time, self._arm_error(command) < _GOAL_TOLERANCE)
+
+    def _stop(
+        self, contacts: dict[tuple[int, int], Contact], start_time: float, stopped_by: frozenset[str]
+    ) -> ExecutionResult:
+        """Hold the arm where it is, cutting a motion short."""
+        self.scene.data.ctrl[self._arm_actuators] = self.scene.arm_qpos
+        result = self._result(contacts, start_time, reached=False)
+        result.stopped_by = stopped_by
+        return result
+
+    def _fingers_pressing(self, force_limit: float) -> frozenset[str]:
+        """Names of the fingers pushing on something with more than `force_limit` newtons."""
+        model, data = self.scene.model, self.scene.data
+        forces = dict.fromkeys(self._finger_body_ids, 0.0)
+        wrench = np.zeros(6)  # normal force first, then friction and torques
+        for index, contact in enumerate(data.contact):
+            bodies = {int(model.geom_bodyid[g]) for g in contact.geom}
+            touching = bodies & forces.keys()
+            # Two fingers on each other are the hand closing, not a touch.
+            if len(touching) != 1:
+                continue
+            mujoco.mj_contactForce(model, data, index, wrench)
+            forces[touching.pop()] += wrench[0]
+        return frozenset(model.body(i).name for i, force in forces.items() if force > force_limit)
 
     def open_gripper(self) -> ExecutionResult:
         self.scene.data.eq_active[self._weld_id] = 0
