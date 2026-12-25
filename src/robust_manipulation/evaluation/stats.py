@@ -1,9 +1,10 @@
-"""Interval estimates for the evaluation (D3's decision rule).
+"""Interval estimates and paired tests for the evaluation.
 
-Success rates get Wilson intervals, which stay inside [0, 1] and behave at
+D3's decision rule uses the intervals. Success rates get Wilson intervals, which stay inside [0, 1] and behave at
 small counts where the normal approximation does not. Medians and spreads get
 percentile bootstrap intervals, because their sampling distributions have no
-simple closed form.
+simple closed form. Two variants run on the same scenes are compared with an
+exact McNemar test.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
+from scipy.stats import binomtest
 
 Z_95 = 1.959964  # standard normal quantile for a two-sided 95% interval
 
@@ -24,6 +26,21 @@ def wilson_interval(successes: int, trials: int, z: float = Z_95) -> tuple[float
     center = (rate + z**2 / (2 * trials)) / denominator
     half_width = z * np.sqrt(rate * (1 - rate) / trials + z**2 / (4 * trials**2)) / denominator
     return float(max(0.0, center - half_width)), float(min(1.0, center + half_width))
+
+
+def exact_mcnemar_p(gained: int, lost: int) -> float:
+    """Two-sided exact McNemar p-value for paired successes and failures.
+
+    Only the discordant pairs say which variant is better: the trials one gained
+    and the trials it lost. If neither is better, each is a gain with probability
+    0.5, which is a binomial test. It is exact rather than the usual chi-square
+    approximation because the discordant counts here are small, often under the
+    25 that the approximation needs. 1.0 when there are no discordant pairs.
+    """
+    discordant = gained + lost
+    if discordant == 0:
+        return 1.0
+    return float(min(1.0, binomtest(gained, discordant, p=0.5).pvalue))
 
 
 def bootstrap_interval(
