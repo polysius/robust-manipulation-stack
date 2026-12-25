@@ -33,11 +33,49 @@ EMPTY = []
 WALL = [(0.45, 0.0, 0.55, 0.8)]  # leaves a gap at the top
 THIN_WALL = [(0.49, 0.0, 0.51, 0.8)]  # thinner than the node spacing, so edges cross it
 CLOSED_WALL = [(0.45, 0.0, 0.55, 1.0)]
+# Walls around the goal, open only through a slot in the roof: a narrow passage
+# that the 300 roadmap nodes do not find their way through.
+POCKET = [
+    (0.80, 0.30, 0.82, 0.70),  # left
+    (0.98, 0.30, 1.00, 0.70),  # right
+    (0.80, 0.30, 1.00, 0.32),  # floor
+    (0.80, 0.62, 0.885, 0.70),  # roof, left of the slot
+    (0.915, 0.62, 1.00, 0.70),  # roof, right of the slot
+]
 
 
-def make_prm(**overrides):
+class RecordingChecker(BoxChecker):
+    """A BoxChecker that lists every node and edge it was asked about."""
+
+    def __init__(self, boxes):
+        super().__init__(boxes)
+        self.asked = []
+        self._inside_edge = False
+
+    def is_valid(self, q):
+        if not self._inside_edge:
+            self.asked.append(tuple(q))
+        return super().is_valid(q)
+
+    def is_edge_valid(self, q_from, q_to):
+        self.asked.append((tuple(q_from), tuple(q_to)))
+        self._inside_edge = True
+        try:
+            return super().is_edge_valid(q_from, q_to)
+        finally:
+            self._inside_edge = False
+
+
+class UnshortcutPRM(LazyPRM):
+    """Shortcutting checks segments without the cache, which would blur what the searches ask."""
+
+    def _shortcut(self, path, checker, budget):
+        return path
+
+
+def make_prm(prm_class=LazyPRM, **overrides):
     config = PlannerConfig(num_samples=300, k_neighbors=8, **overrides)
-    prm = LazyPRM(LIMITS, UniformSampler(LIMITS, np.random.default_rng(0)), config)
+    prm = prm_class(LIMITS, UniformSampler(LIMITS, np.random.default_rng(0)), config)
     prm.build(BoxChecker(EMPTY, key="empty"))  # edges cross the walls added later
     return prm
 
@@ -77,6 +115,38 @@ def test_reports_no_path_and_blocked_ends():
     assert result.stats["reason"] == "start_invalid"
 
 
+@pytest.mark.parametrize("boxes", [EMPTY, WALL], ids=["straight edge", "roadmap route"])
+def test_draws_no_end_samples_when_the_roadmap_has_a_route(boxes):
+    result = make_prm().query(START, GOAL, BoxChecker(boxes))
+
+    assert result.solved
+    assert not result.stats["fallback"]
+    assert result.stats["end_bias_nodes"] == 0
+
+
+def test_falls_back_to_end_samples_for_a_narrow_passage():
+    without = make_prm(end_bias_share=0.0).query(START, GOAL, BoxChecker(POCKET))
+    assert without.stats["reason"] == "no_path"
+    assert not without.stats["fallback"]
+
+    result = make_prm().query(START, GOAL, BoxChecker(POCKET))
+
+    assert result.solved
+    assert_path_is_valid(result.path, POCKET)
+    assert result.stats["fallback"]
+    assert result.stats["end_bias_nodes"] > 0
+
+
+def test_fallback_does_not_recheck_what_the_first_search_checked():
+    checker = RecordingChecker(POCKET)
+
+    result = make_prm(prm_class=UnshortcutPRM).query(START, GOAL, checker)
+
+    assert result.solved
+    assert result.stats["fallback"]
+    assert len(checker.asked) == len(set(checker.asked))
+
+
 def test_never_returns_a_path_through_an_invalid_edge():
     result = make_prm().query(START, GOAL, BoxChecker(THIN_WALL))
 
@@ -100,14 +170,14 @@ def test_each_cache_key_has_its_own_edge_results():
 
 def test_stops_at_the_collision_check_budget():
     checker = BoxChecker(WALL)
-    prm = make_prm(max_collision_checks=300)
+    prm = make_prm(max_collision_checks=200)
 
     result = prm.query(START, GOAL, checker)
 
     assert not result.solved
     assert result.stats["reason"] == "budget"
     # The budget is tested between edges, so one edge can run past it.
-    assert 300 <= result.stats["collision_checks"] < 300 + 150
+    assert 200 <= result.stats["collision_checks"] < 200 + 150
     assert checker.num_checks == result.stats["collision_checks"]
 
 

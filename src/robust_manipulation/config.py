@@ -91,7 +91,8 @@ class PlannerConfig:
     sampler: str = "uniform"  # "uniform", "cell" or "halton"
     num_samples: int = 2000
     k_neighbors: int = 12
-    # Samples drawn near each query's start and goal (the pre-grasp and post-lift ends), per query (D3).
+    # A fallback batch, as a share of num_samples, drawn near a query's start and goal (the
+    # pre-grasp and post-lift ends) when the roadmap has no route between them (D3). 0 turns it off.
     end_bias_share: float = 0.25
     end_bias_sigma: float = 0.15  # radians
     edge_step: float = 0.03  # radians, largest joint change between collision checks on an edge

@@ -54,19 +54,17 @@ class _Budget:
 class _QueryGraph:
     """The persistent roadmap plus the nodes that exist for one query.
 
-    Query nodes are numbered after the roadmap nodes. Results about them go into
-    throwaway caches, because the next query reuses their numbers.
+    Query nodes are numbered after the roadmap nodes, start and goal first.
+    Results about them go into throwaway caches, because the next query reuses
+    their numbers. Nodes can be added between searches without renumbering, so
+    what one search has checked holds for the next.
     """
 
-    def __init__(
-        self,
-        roadmap: LazyPRM,
-        query_nodes: np.ndarray,
-        checker: CountingChecker,
-    ) -> None:
+    def __init__(self, roadmap: LazyPRM, checker: CountingChecker) -> None:
         self.first_query_node = len(roadmap.nodes)
-        self.nodes = np.concatenate([roadmap.nodes, query_nodes])
+        self.nodes = roadmap.nodes
         self.points = roadmap.scale(self.nodes)
+        self.scale = roadmap.scale
         self.roadmap_edges = roadmap.edges
         self.query_edges: dict[int, dict[int, float]] = {}
         self.checker = checker
@@ -75,6 +73,14 @@ class _QueryGraph:
         self.query_node_valid: dict[int, bool] = {}
         self.query_edge_valid: dict[tuple[int, int], bool] = {}
         self.edges_checked = 0
+        self.search_iterations = 0
+
+    def add_nodes(self, nodes: np.ndarray) -> None:
+        """Append query nodes that are already known to be valid."""
+        first_new = len(self.nodes)
+        self.nodes = np.concatenate([self.nodes, nodes])
+        self.points = np.concatenate([self.points, self.scale(nodes)])
+        self.query_node_valid.update(dict.fromkeys(range(first_new, len(self.nodes)), True))
 
     def add_edge(self, i: int, j: int) -> None:
         length = float(np.linalg.norm(self.points[i] - self.points[j]))
@@ -88,6 +94,23 @@ class _QueryGraph:
         """The cache for an edge given as (lower node, higher node)."""
         is_query_edge = edge[1] >= self.first_query_node
         return self.query_edge_valid if is_query_edge else self.roadmap_edge_valid
+
+    def find_valid_path(self, budget: _Budget) -> tuple[list[int] | None, str | None]:
+        """Search and check candidate paths from start to goal until one holds.
+
+        Returns the path and None, or None and "no_path" or "budget".
+        """
+        start = self.first_query_node
+        goal = start + 1
+        while True:
+            self.search_iterations += 1
+            path = self.shortest_path(start, goal)
+            if path is None:
+                return None, "no_path"
+            if self.check_path(path, budget):
+                return path, None
+            if budget.exhausted:
+                return None, "budget"
 
     def shortest_path(self, start: int, goal: int) -> list[int] | None:
         """A* over everything not yet known to be in collision."""
@@ -210,6 +233,11 @@ class LazyPRM:
     def query(self, start: np.ndarray, goal: np.ndarray, checker: CountingChecker) -> PlanResult:
         """Plan from start to goal under the checker's collision setup.
 
+        The roadmap is searched first with only start and goal added. If it has no
+        valid route, samples are drawn near both ends, for a narrow passage the
+        roadmap missed, and it is searched again (D3). `stats["fallback"]` says
+        whether that happened.
+
         `stats["reason"]` is None on success, and otherwise "start_invalid",
         "goal_invalid", "no_path" (the roadmap is exhausted) or "budget".
         """
@@ -221,6 +249,7 @@ class LazyPRM:
         stats = {
             "valid_nodes": len(self.nodes),
             "end_bias_nodes": 0,
+            "fallback": False,
             "edges_checked": 0,
             "search_iterations": 0,
         }
@@ -233,23 +262,25 @@ class LazyPRM:
             if not checker.is_valid(q):
                 return finish(None, f"{name}_invalid")
 
-        end_nodes = self._sample_near_ends((start, goal), checker, budget)
-        stats["end_bias_nodes"] = len(end_nodes)
-        graph = self._connect_query_nodes(np.array([start, goal, *end_nodes]), checker)
-        start_node = graph.first_query_node
-        goal_node = start_node + 1
+        graph = _QueryGraph(self, checker)
+        graph.add_nodes(np.array([start, goal]))
+        self._connect_query_nodes(graph)
+        path, reason = graph.find_valid_path(budget)
 
-        while True:
-            stats["search_iterations"] += 1
-            path = graph.shortest_path(start_node, goal_node)
-            if path is None:
-                return finish(None, "no_path")
-            path_is_valid = graph.check_path(path, budget)
-            stats["edges_checked"] = graph.edges_checked
-            if path_is_valid:
-                return finish(self._shortcut(graph.nodes[path], checker, budget), None)
-            if budget.exhausted:
-                return finish(None, "budget")
+        if reason == "no_path" and self.config.end_bias_share > 0 and not budget.exhausted:
+            stats["fallback"] = True
+            end_nodes = self._sample_near_ends((start, goal), checker, budget)
+            stats["end_bias_nodes"] = len(end_nodes)
+            if end_nodes:
+                graph.add_nodes(np.array(end_nodes))
+                self._connect_query_nodes(graph)
+                path, reason = graph.find_valid_path(budget)
+
+        stats["edges_checked"] = graph.edges_checked
+        stats["search_iterations"] = graph.search_iterations
+        if path is None:
+            return finish(None, reason)
+        return finish(self._shortcut(graph.nodes[path], checker, budget), None)
 
     def _sample_near_ends(
         self,
@@ -272,16 +303,14 @@ class LazyPRM:
                     nodes.append(q)
         return nodes
 
-    def _connect_query_nodes(
-        self, query_nodes: np.ndarray, checker: CountingChecker
-    ) -> _QueryGraph:
-        """Join this query's nodes (start and goal first) to the roadmap and to each other.
+    def _connect_query_nodes(self, graph: _QueryGraph) -> None:
+        """Join the query's nodes (start and goal first) to the roadmap and to each other.
 
         Each node gets neighbors from both sets. The samples near an end are so
         dense that the nearest neighbors overall would all be among them, leaving
-        start and goal cut off from the roadmap.
+        start and goal cut off from the roadmap. Connecting again after more nodes
+        were added keeps the earlier edges.
         """
-        graph = _QueryGraph(self, query_nodes, checker)
         offset = graph.first_query_node
         points = graph.points[offset:]
 
@@ -292,9 +321,6 @@ class LazyPRM:
         for i, j in self._nearest_pairs(cKDTree(points), points):
             graph.add_edge(offset + i, offset + j)
         graph.add_edge(offset, offset + 1)  # the straight line is often enough
-
-        graph.query_node_valid.update(dict.fromkeys(range(offset, len(graph.nodes)), True))
-        return graph
 
     def _nearest_pairs(self, tree: cKDTree, points: np.ndarray) -> set[tuple[int, int]]:
         """Each point paired with its k nearest neighbors, every pair once."""
