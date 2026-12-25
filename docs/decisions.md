@@ -337,6 +337,26 @@ Every query was solved, by every sampler.
 
 **The end-biased samples cost and do not help, even there.** In the post scene they add about 1,000 to 1,300 checks per run and make the query checks' spread 1.7 to 10 times wider, and no query needed them. The data favors drawing them only when a query fails without them, which keeps them for the narrow passages D3 meant them for. The planner now does that (commit 312dcb9): it searches the roadmap with only start and goal added, and draws the end-biased samples and searches again only if no route exists, reusing every check from the first pass. On 25 post and 23 open seeds the fallback never ran and the cost per run fell to the share-0.0 figures (a median of 202 query checks in the post scene, against about 1,250 before). A synthetic test with a slot near the goal shows it still finds the narrow passage. This changes D3's text and awaits the owner's review.
 
+## The grasp approach
+
+The second evaluation found that the hand touched the target before closing in a third of executed trials, and those grasps failed twice as often. Replays of 11 such touches found all of them during the final approach, all an open fingertip on the object. With the camera's calibration error set to zero, 9 of the 11 disappeared: the object sat 6 to 31 mm from where the camera put it, against 6 mm of room per side beside a soup can. One came from the joint-space approach bowing 16 mm off the straight line, and one from a width the single view underestimated.
+
+Two changes followed (commit 286d1ff):
+- **The approach is a straight line.** The TCP follows IK waypoints 2 cm apart along the approach axis, and the planner checks that same path.
+- **The approach is guarded.** The hand comes down slowly and stops when a finger feels more than 2 N. If one finger touched, the object reaches past it, so the hand backs out, shifts 1 cm toward that finger and comes down again, up to three times, and only along a path the map finds free. In simulation the contact force stands in for what a real Panda would estimate from its joint torques, which has not been tried.
+
+Held-out open and hidden seeds 300 to 329, without the oracle (`results/approach-heldout/`; "both changes" is `heldout_after2.jsonl`):
+
+| | Before | Straight approach | Both changes | Both, no calibration error |
+|---|---|---|---|---|
+| Success (of 60) | 31 | 35 | 37 | 42 |
+| Grasp failed | 18 | 13 | 11 | 6 |
+| Early touches (executed trials) | 23 of 49 | 20 of 48 | 20 of 48 | 4 of 48 |
+| Failures after an early touch | 12 | 8 | 5 | 3 |
+| Collisions | 0 | 0 | 0 | 0 |
+
+Six seeds gained a success and none lost one. The touches still happen about as often, but they now rarely end the grasp. The last column is a ceiling the stack cannot reach on its own: calibration error is now the largest single cause of failed grasps, and of the second view's lost scenes. Correcting each camera's pose against what the cell knows, such as the table plane and the robot's own body, would attack both.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
