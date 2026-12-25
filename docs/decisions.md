@@ -10,7 +10,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 
 - **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
-- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation").
+- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
@@ -367,6 +367,25 @@ Held-out open and hidden seeds 300 to 329, without the oracle (`results/approach
 | Collisions | 0 | 0 | 0 | 0 |
 
 Six seeds gained a success and none lost one. The touches still happen about as often, but they now rarely end the grasp. The last column is a ceiling the stack cannot reach on its own: calibration error is now the largest single cause of failed grasps, and of the second view's lost scenes. Correcting each camera's pose against what the cell knows, such as the table plane and the robot's own body, would attack both.
+
+## Third evaluation: the current stack
+
+`results/eval-sixth.jsonl`: both policies at commit a5237d2, with the straight guarded approach, 50 beside seeds and 30 each of open and hidden, oracle on. It predates the fix that keeps the approach's fallback and lift on checked motions (67f5736). Other jobs shared the machine, so its seconds per trial are not comparable with earlier runs.
+
+| Variant | Scenes | Success (95% interval) | Collisions (95% interval) | No grasp or plan | False-blocked |
+|---|---|---|---|---|---|
+| default | beside | 20 of 50 (28% to 54%) | 0 (0% to 7%) | 16 | 16 of 16 |
+| default | hidden | 21 of 30 (52% to 83%) | 0 | 3 | 2 of 3 |
+| default | open | 24 of 30 (63% to 90%) | 0 | 2 | 2 of 2 |
+| unknown-free | beside | 37 of 50 (60% to 84%) | 5 (4% to 21%) | 1 | 1 of 1 |
+| unknown-free | hidden | 23 of 30 (59% to 88%) | 0 | 3 | 2 of 3 |
+| unknown-free | open | 26 of 30 (70% to 95%) | 0 | 2 | 2 of 2 |
+
+**The guarded approach helps the policy that reaches the object.** On the seeds the second evaluation shared, D2 went from 21 to 20 in beside scenes (one seed lost to a failed grasp), from 13 to 15 of 20 in hidden scenes and stayed at 15 of 20 in open ones. Treating unknown space as free went from 30 to 37 in beside scenes, gaining 7 seeds (4 had failed grasps, 2 had collided, 1 had found no plan) and losing none. D2 gives up 15 beside scenes before execution, the same 15 seeds as before, and no change to the approach can reach them; unknown-as-free executes in 49 of 50. The hand corrected its approach in 11 of D2's trials (10 succeeded) and 25 of unknown-as-free's (19 succeeded, 4 failed grasps, 2 collisions).
+
+**So the beside gap widened.** Unknown-as-free now succeeds in 37 of 50 beside scenes against D2's 20, and still collides in 5, 4 of them already in the planned path; D2 in none. The collision intervals now touch (0% to 7% against 4% to 21%), where in the second evaluation they did not. Whether that is worth D2's 17 lost scenes is the owner's call, the same one as loosening D2 for the fingers ("Waiting on the owner"). The oracle found a plan in all 16 beside trials D2 rejected.
+
+**What fails now.** With D2, 24 of 110 trials end in a failed grasp. The hand touched the target early in 21 of 89 executed trials, and 9 of those failed against 15 of the 68 without a touch, so early touches no longer explain most failed grasps. Calibration error against the robot remains the measured ceiling ("The grasp approach"). Three changes are being built and measured on these seeds: correcting each camera's pose against the table and the robot's body, regrasping after a failure the gripper detects, and a centroid-grasp baseline for the grasp module.
 
 ## How these were checked
 
