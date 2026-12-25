@@ -10,7 +10,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 
 - **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
-- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end, the fingers-only loosening gets 25 of 50, with no collision in the 16 trials that used it ("Fingers in unknown space, end to end").
+- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
@@ -403,6 +403,17 @@ The free-space column comes from the third evaluation, before the approach fix, 
 **It closes 5 of the 17 scenes between D2 and free space.** In beside scenes it gained seeds 0, 5, 10, 40 and 44 over D2 and lost none (a sign test gives p of about 0.06, and the intervals overlap). Of D2's 15 beside scenes with no grasp, the same 6 the probe found get a reachable grasp, but only 2 succeed: 3 fail the grasp, on 2 of them closing on nothing, and 1 finds no plan. The other 3 gains had been failed grasps under D2. Open and hidden scenes do not change.
 
 **No collision, which says less than it sounds.** None of the 110 trials collided and no planned path collided in ground truth. A replay found 16 executed trials whose approach or lift D2's own grid would have rejected, so 16 trials actually used the loosening: 10 succeeded, 6 failed the grasp. Zero collisions in 16 still allows a true rate up to about 19%. These are also the seeds the loosening was diagnosed on, not held-out ones.
+
+**On held-out seeds.** The same three policies on 50 beside seeds the loosening was not diagnosed on, 100 to 149, at commit e97b8c8 with the approach fix, without the oracle (`results/heldout-beside/`):
+
+| | D2 | Fingers in unknown space | All unknown space free |
+|---|---|---|---|
+| Success | 29 (44% to 71%) | 32 (50% to 76%) | 38 (63% to 86%) |
+| Collisions | 0 (0% to 7%) | 0 (0% to 7%) | 6 (6% to 24%), all in the planned path |
+
+These seeds are easier than 0 to 49 for every policy. The loosening gained seeds 106, 117 and 141 and lost none. In 13 executed trials its run differed from D2's, in outcome or in the planner's collision checks, so at most 13 used it, and none collided.
+
+Over both sets, 100 beside scenes: D2 succeeds in 49 with no collision, the fingers-only loosening in 57 with no collision (8 gained and none lost against D2, sign test p below 0.01), and all unknown space free in 75 with 11 collisions (6% to 19%), 10 of them already in the planned path. At most 29 trials used the loosening, and zero collisions in 29 still allows a rate up to about 12%. My read: the loosening is a real but modest gain that has not shown a cost, and most of the free policy's lead comes from letting the hand and the pre-grasp into unknown space, which is where its collisions come from.
 
 ## Baselines for the grasp module
 
