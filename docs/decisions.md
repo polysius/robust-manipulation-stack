@@ -105,7 +105,9 @@ Answers open question 2: does "stratified" mean the sampler (cell-based sampling
 - **cell-based**, as Geraerts and Overmars describe it (term 8): one random sample in the whole space, then one sample per cell after halving every joint, then again after halving each cell, with the cells at each level visited in random order so any prefix of the samples stays spread out;
 - **scrambled Halton**, with a new scramble seed per trial so a failure is not the same deterministic one every run.
 
-On top of any of these, a fixed share of samples (start at a quarter) is drawn near the pre-grasp configuration, Gaussian or obstacle-based, for the narrow passage that even coverage misses (term 9). That share is reported as its own ablation.
+Every sampler runs under the same policy: nodes are checked when drawn, edges lazily (term 10). Budgets count collision checks, not seconds, so results do not depend on machine load.
+
+On top of any sampler, a fixed share of samples (start at a quarter) is drawn near each query's start and goal, Gaussian around those configurations, for the narrow passages that even coverage misses (term 9). For the approach query that is the pre-grasp end, for the transfer query the post-lift start. These samples are drawn again for every query, since the pre-grasp changes with every grasp fallback and the map with every scan. The share is reported as its own ablation.
 
 Cells live in joint space, not in the workspace. Geraerts and Overmars split the 3D workspace because their free-flying bodies have their position in it. For an arm, a workspace cell is only reachable through inverse kinematics, and spreading the hand's position does not spread the roadmap.
 
@@ -115,15 +117,15 @@ The repository cannot settle it. "Stratified" sits next to "PRM", a planner defi
 
 ### Why not contact modes (reading C)
 
-D2 already gives pick-and-place its modes: approach (transit), closing under the grasp exception (contact) and retreat and lift with the target attached (transfer). Their order is fixed, and the grasp module and inverse kinematics pick the switch points (term 5), falling back to the next grasp when planning fails. So the planner answers two ordinary queries on one roadmap, start to pre-grasp and grasp to goal, with each query's collision setup following D2. The final approach, closing and lift are short scripted motions checked against the same map. A stratified configuration space pays off when the order of modes has to be searched, as in regrasping, choosing placements or pushing. Nothing in the project asks for that.
+D2 already gives pick-and-place its modes: approach (transit), closing under the grasp exception (contact) and retreat and lift with the target attached (transfer). Their order is fixed, and the grasp module and inverse kinematics pick the switch points (term 5), falling back to the next grasp when planning fails. So the planner answers two ordinary queries on one roadmap: start to pre-grasp, and post-lift to a fixed drop-off configuration above a clear part of the table (choosing placements is out of scope). The final approach, closing and lift are short scripted motions checked against the same map. The two queries see different collision setups under D2: the grasp exception during approach, and during transfer the attached object, modeled as the target's voxels plus its shadow up to the gripper's opening. So the lazy edge cache is keyed by map revision, setup and grasp, never by revision alone. A stratified configuration space pays off when the order of modes has to be searched, as in regrasping, choosing placements or pushing. Nothing in the project asks for that.
 
 ### What to expect from the sampler
 
-Little. Two reviewers measured coverage with separate scripts and got the same picture. In 7 dimensions, at roadmap sizes from 1,000 to 20,000 samples, uniform, cell-based and Halton samples leave empty gaps within a few percent of each other. The same jittered cells shrink the gap by about 31% in 2D and 15% in 3D. The reason is how cells multiply: halving all 7 joints gives 2^7 = 128 cells, the next level 16,384 and the one after 2,097,152. A roadmap only completes the second level after 1 + 128 + 16,384 = 16,513 samples. Geraerts and Overmars' one clear result was lower run-to-run variance, not speed, and that is the effect to look for.
+Little. Two reviewers measured coverage with separate scripts, and a checker reran a reduced version. In 7 dimensions, at roadmap sizes from 1,000 to 20,000 samples, uniform, cell-based and Halton samples leave empty gaps within a few percent of each other. Near a complete level the cell-based sampler does better, about 5 to 10% below uniform at 10,000 to 16,513 samples, though the largest gap is a noisy estimate. In low dimensions the same idea pays off: the hierarchical sampler shrinks the gap by about 26% in 2D and 13% in 3D at complete levels, while a full jittered grid gives only 3% in 7D. The reason is how cells multiply: halving all 7 joints gives 2^7 = 128 cells, the next level 16,384 and the one after 2,097,152. A roadmap only completes the second level after 1 + 128 + 16,384 = 16,513 samples. Geraerts and Overmars observed that the cell-based approach "seemed to have the lowest variance" on one of their scenes, and run-to-run variance, not speed, is the effect to look for.
 
 ### Failure modes, and their bounds
 
-- **Cells that lie entirely in collision waste draws.** Retry a few times per cell (start at 5), then skip it and log the skip rate.
+- **Cells that lie mostly in collision take several draws.** The sampler draws up to 5 times per cell and logs each cell's free fraction, not a skip count: a cell that is 30% free still fails five draws 17% of the time, so a skip says little. Retrying also leans the samples toward cluttered cells, which mixes obstacle bias into the comparison. That is why every sampler runs under the same node-check policy and samplers are compared at equal numbers of valid nodes.
 - **Joints are not equal.** Proximal joints sweep far more volume than the wrist. Scaling by joint limits is the baseline. A finer split on the first four joints is a variant to test, not a default.
 - **Narrow passages near the grasp** are untouched by any even-coverage sampler. That is what the pre-grasp samples are for.
 - Every cell at every level is eventually visited, so the cell-based sampler keeps the PRM's probabilistic completeness.
@@ -139,7 +141,7 @@ Three scene types: an open table, clutter with obstacles hidden behind taller ob
 - success split by query (approach versus transfer)
 - the empty-gap statistic of the collision-free samples, as a check on the samplers themselves
 
-The decision rule is set now, before the data: uniform stays the default unless another sampler beats it by more than the seed-to-seed spread on at least two of the three scene types, in median solve time or in spread.
+The decision rule is set now, before the data. For each scene type, run 50 seeds per sampler, which is enough to resolve a ratio of spreads near 2. Compare each sampler with uniform on collision checks to the first solution, using bootstrap 95% confidence intervals on the difference of medians and on the ratio of interquartile ranges, and Wilson intervals on success within the budget. A run that times out counts at the budget, and where more than half the runs of a sampler time out, compare success alone. Uniform stays the default unless another sampler shows an improvement whose interval excludes zero, in the median or in the spread, on at least two of the three scene types, without a worse success rate.
 
 ### Wording
 
@@ -156,22 +158,30 @@ Answers open question 4: which robot, which simulator and which object set shoul
 - **Robot:** the Franka Panda with its own parallel-jaw hand, from MuJoCo Menagerie's `franka_emika_panda` model (Apache-2.0). It has 7 joints, all with limits, and the arm and hand come as one model with a working gripper actuator.
 - **Simulator:** MuJoCo 4.2.0, pinned, running on the CPU. Depth images render headless through EGL (or OSMesa), which needs the system packages `libegl1` and `libgl1-mesa-dri` (or `libosmesa6`).
 - **Objects:** YCB's `google_16k` meshes, fetched from the YCB bucket at setup and never committed. Concave objects such as the mug are split offline into convex parts with CoACD, once per object, and the parts are cached. Plain boxes and cylinders add extra hidden obstacles where a scene needs them.
-- **Language:** Python 3.13 for everything first. The map uses OctoMap through `octomap-python`. The PRM is the project's own code, since D3 needs pluggable samplers and OMPL has no Windows wheels. The robot-versus-map collision check is also the project's own code, because D2 treats unknown space as occupied and FCL treats it as free.
+- **Language:** Python 3.13 for everything first. The map uses OctoMap through `octomap-python`.
+- **Own code for the PRM and the collision check.** OMPL would work: it ships Linux wheels, accepts custom samplers and leaves collision checking to user code. But the per-setup edge cache and the sampler comparison are the research part of this project, and a Python callback per check adds overhead to every OMPL query. OMPL's PRM and LazyPRM stay useful as a correctness baseline. FCL would need unknown voxels inserted as occupied to follow D2; the project instead checks spheres fitted to the Panda's links against a dense voxel grid with a distance field. Inverse kinematics is damped least squares on MuJoCo's Jacobian, with random restarts.
 
-Development runs on Linux: cloud sessions, or WSL2 on the owner's Windows machine. MuJoCo, `octomap-python` and CoACD also publish Windows wheels, so most of the stack would run natively.
+Development runs on Linux: cloud sessions, or WSL2 on the owner's Windows machine. MuJoCo, `octomap-python` and CoACD also publish Windows wheels, but headless rendering through EGL or OSMesa is Linux-only, so evaluation runs on Linux.
 
 ### What it covers
 
-Two reviewers each built the same stack from scratch in a cloud container with 4 CPUs and no GPU, and ran it end to end:
+Two reviewers each built the same pieces from scratch in a cloud container with 4 CPUs and no GPU, and ran each piece. The pieces were not yet joined: in both runs the planner checked collisions against MuJoCo's ground truth, not the map, and the grasp was scripted at the object's known center of mass.
 
 - A scene built in code (`MjSpec`): the Panda, a table, a fixed camera and YCB objects, with a cracker box placed to hide a mug from the camera.
-- A 640x480 depth image in about 23 ms on the CPU, with a noise model added: axial noise growing with the square of depth, 1% dropped pixels and 2 mm quantization. The parameters come from a Kinect-style fit and are a starting point to tune.
-- The segmentation image gives the object behind every pixel. That drives D2's robot filter exactly and gives ground-truth labels for free.
-- An OctoMap at 1 cm built from the noisy cloud, in which the hidden mug's voxels read unknown. That is D2's case.
-- Ground-truth collision checks from MuJoCo's own collision pass, at 5,000 to 40,000 checks per second.
-- A top-down grasp that lifted the soup can 0.15 to 0.28 m with no robot contact against anything but the can.
+- A 640x480 depth image in about 20 to 23 ms on the CPU, with a noise model added: axial noise growing with the square of depth, 1% dropped pixels and 2 mm quantization. The parameters come from a Kinect-style fit and are a starting point to tune.
+- The segmentation image gives the object behind every pixel, which gives ground-truth labels for free.
+- An OctoMap at 1 cm built from the noisy cloud, in which the hidden mug (no visible pixels) reads unknown. That is D2's case. The interiors of visible objects read unknown too, as expected, since no ray reaches them.
+- Ground-truth collision checks from MuJoCo's own collision pass, at about 6,000 to 41,000 checks per second.
+- A top-down grasp, held by friction, that lifted the soup can 0.15 to 0.28 m. Robot contacts with other objects were checked only at the grasp pose, before closing.
 
-Both estimated a full trial (sense, map, plan, grasp) at a few seconds, mostly in map insertion, which puts several hundred randomized trials within minutes on 4 CPUs.
+Measured pieces: map insertion took 0.3 to 1.9 s, an easy PRM query under 0.05 s, and the grasp's physics about 0.25 s. A full trial's time is not known until the pipeline is joined.
+
+The evaluation adds what the red team asked for:
+
+- **Depth renders from the collision geometry**, the same geometry ground truth uses, so false-free and false-blocked counts measure the stack, not mesh approximation.
+- **A harder noise model**: mixed pixels at depth edges, which sit exactly at occlusion boundaries, and a camera pose error drawn once per trial (5 mm and 0.5 degrees to start). Independent per-pixel noise alone averages out over frames, and the map would clamp anyway.
+- **A false-blocked oracle**: the same planner on ground-truth geometry with ten times the budget. A plan counts as false-blocked when the oracle finds a path and the stack does not.
+- **Friction grasps.** The object is held by friction (elliptic cones, condim 4 or more, a raised impratio). A weld would make every lift succeed and hide grasp quality, so it is used only in planner-only runs.
 
 ### Runners-up
 
@@ -179,13 +189,14 @@ Both estimated a full trial (sense, map, plan, grasp) at a few seconds, mostly i
 - **Drake 1.60** (BSD-3): better contact modeling and ships YCB models, but no Windows build and more setup per scene.
 - **PyBullet**: the last release is 3.2.7 from January 2025, with no wheels past Python 3.11.
 - **ManiSkill3** needs a Vulkan GPU to render, and **Isaac Sim** needs an NVIDIA RTX GPU and many gigabytes of downloads.
-- **Google Scanned Objects**: more objects, but no physical set to buy and no task protocols. The reframe names YCB.
+- **Google Scanned Objects**: more objects, but no physical set to buy. The reframe names YCB. It may serve later as a held-out object set.
 
 ### Known gaps
 
-- **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took 100 s and gave 62 parts, so it is an offline step.
+- **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took about 90 to 100 s and gave 65 parts, so it is an offline step, cached once per object.
 - **YCB mesh origins sit off-center**, about 8 cm on the soup can. Positions come from each geom's center of mass, not the body frame.
-- **MuJoCo has no built-in "attach".** In simulation a weld constraint switched on at grasp time holds the object. Attaching it in the planner's own collision model (D2) is project code.
+- **The robot filter in simulation is perfect.** It uses the segmentation image, while D2 defines the filter from the joint state. Evaluation therefore never measures filter errors; a joint-state filter is a later variant. After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
+- **Attaching the object in the planner's collision model (D2) is project code.** MuJoCo's own attach builds models; it does not attach at runtime.
 - **MuJoCo 4.x is recent** (4.2.0 was published on 2026-12-16), so the version stays pinned.
 - **Licenses.** MuJoCo and the Menagerie Panda are Apache-2.0, `octomap-python` and OMPL are BSD-3-Clause, CoACD is MIT. YCB is reported as CC BY 4.0, which needs attribution; that is not confirmed here, which is one more reason the meshes are fetched, not committed.
 
@@ -195,11 +206,11 @@ With an NVIDIA GPU, MuJoCo's batched backends (MJX or MuJoCo Warp) run many rand
 
 ## How these were checked
 
-For each pair of questions, two reviewers answered from the repository alone, without seeing a draft, and the decisions follow where they agreed.
+For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
 
 For D1 and D2, both reached a thresholded map first and unknown space treated as occupied with exceptions, and both found the clamping-floor problem on their own. A third reviewer argued for every rejected option, and a fourth checked the math, the quotes and the consistency with the reframe. Their corrections are folded in: v2 became conditional, and its path scores moved from per-edge sums to the union of swept voxels; the robot filter and the cell model were added; the grasp exception was narrowed to the target's own shadow and extended through retreat; several overstated claims about search and calibration were cut.
 
-For D3, both reviewers chose the joint-space sampler, both read D2's phases as the mode structure that makes reading C unnecessary, and both measured that the samplers cover within a few percent of each other in 7 dimensions. For D4, both chose the same robot, simulator and object set and proved them by running them, as described above.
+For D3, both reviewers chose the joint-space sampler, both read D2's phases as the mode structure that makes reading C unnecessary, and both measured that the samplers cover within a few percent of each other in 7 dimensions. For D4, both chose the same robot, simulator and object set and ran each piece, as described above. The red team and checker for D3 and D4 led to: a decision rule with confidence intervals, a fair node-check policy, end-biased samples at both ends of each query, a lazy edge cache keyed by setup and grasp, honest reasons for writing the PRM and the collision check, friction grasps in evaluation, depth from collision geometry, a harder noise model, a false-blocked oracle, and corrected or narrowed claims about the reviewers' runs.
 
 ## Sources
 
@@ -232,4 +243,4 @@ Other packages | https://pypi.org/pypi/<name>/json
 Menagerie Panda | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/LICENSE
 - "Apache License" / "Version 2.0, January 2004"
 
-The sampler coverage numbers in D3 and the run results in D4 come from the reviewers' scripts in this session, not from a published source.
+The sampler coverage numbers in D3 and the run results in D4 come from the reviewers' scripts in this session and a checker's reruns, not from a published source.
