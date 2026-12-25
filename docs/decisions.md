@@ -277,6 +277,20 @@ Freeing unknown space for the fingers alone had no collisions here, but 6 scenes
 - The hand touched the target before closing in 24 of 74 executed trials. Those grasps failed 8 times in 24, against 7 in 50 without an early touch, so the approach's accuracy is the next thing to improve in grasping.
 - The 2 open-scene trials without a grasp were not blocked by unknown space; the oracle found plans for both, so padding or noisy occupied voxels blocked them.
 
+## D1's threshold sweep and D2 without its rules
+
+`results/eval-fifth.jsonl`, at commit 1be155b, 20 seeds of each scene type, compared seed by seed with the default (threshold 0.5) runs of the second evaluation.
+
+| Threshold | Open | Hidden | Beside (seeds 0 to 19) | Collisions |
+|---|---|---|---|---|
+| 0.3 | 14 of 20 | 12 of 20 | 7 of 20 | 0 |
+| 0.5 (default) | 15 of 20 | 13 of 20 | 9 of 20 | 0 |
+| 0.7 | 16 of 20 | 13 of 20 | 9 of 20 | 0 |
+
+**The threshold barely matters.** 53 of the 60 seeds end the same way at all three thresholds, and none collides. That is D1's sign that the map's probabilities carry little the planner needs: with 98% of observed voxels at a clamp after 5 frames, few voxels change sides when the threshold moves. A lower threshold marks more noisy surface voxels occupied and loses a grasp or two beside hidden objects. The evidence D1 asked for does not call for the risk-aware version.
+
+**Without D2's rules nothing works.** Treating unknown space as occupied with no robot filter, no cell model and no grasp exception ends every one of 60 trials without a reachable grasp, although the oracle finds a plan in 58. That is the case D2's rules exist for, now measured.
+
 ## D3's sampler study
 
 `results/samplers-50.jsonl`, at commit d085f87, run by `python -m robust_manipulation.evaluation.sampler_study`. Each seed is sensed and mapped once. Every sampler, with the end-biased share at 0.25 and at 0.0, then builds its own roadmap from empty and answers the same two queries, start to pre-grasp and post-lift to drop-off, for the same grasp. A run's cost is the collision checks of the build and both queries to their first solution, with shortcutting off and a failed query counted at the budget. Only 55 of the first 100 narrow-reach seeds had a grasp to plan, so seeds 50 to 99 were added there.
@@ -291,7 +305,11 @@ Every query was solved, by every sampler.
 
 **Uniform stays the default under the rule.** Cell-based sampling is worse in both the median and the spread on all three scene types. It needs about 2,200 more checks to place the same 2,000 valid nodes: about 29% of its draws pass, against 43% for uniform, because the retries in mostly blocked cells that "Failure modes" foresaw are spent in the blocked part. Halton is level with uniform. The empty-gap check behaves as predicted: at 2,000 nodes the cell-based sampler's largest gap is about 4% below uniform's and Halton's 2% to 3% below.
 
-**The study says little about the planner.** The straight edge from start to goal solved 89% to 98% of queries, so the roadmap was rarely used; the narrow reach is tight for the hand but not for the arm, which comes down from above. For the same reason the end-biased samples showed only their cost: about 1,000 checks per run, 87% of the checks spent in queries, with no query they rescued. Their worth can only show where a detour is needed. A fourth scene, where a thin post stands in the way of the transfer swing, blocks the straight edge in 49 of 50 transfers; it came after the rule was set, so it is reported beside the three but cannot change the verdict. That run is in progress.
+**The study says little about the planner.** The straight edge from start to goal solved 89% to 98% of queries, so the roadmap was rarely used; the narrow reach is tight for the hand but not for the arm, which comes down from above. For the same reason the end-biased samples showed only their cost: about 1,000 checks per run, 87% of the checks spent in queries, with no query they rescued. Their worth can only show where a detour is needed. A fourth scene, where a thin post stands in the way of the transfer swing, blocks the straight edge in 49 of 50 transfers; it came after the rule was set, so it is reported beside the three but cannot change the verdict.
+
+**With detours, the samplers still tie** (`results/samplers-post.jsonl`, 50 seeds). The straight edge solved 49% of the post scene's queries, so the roadmap carried the other half. Every query was solved by every sampler. Against uniform's median of 7,447 checks, Halton's median difference is -996 to +372 and its spread ratio 0.42 to 1.29, and cell-based sampling is again worse (+2,044 to +3,647). The detours are short: uniform's queries alone take a median of 206 checks without end-biased samples.
+
+**The end-biased samples cost and do not help, even there.** In the post scene they add about 1,000 to 1,300 checks per run and make the query checks' spread 1.7 to 10 times wider, and no query needed them. The data favors drawing them only when a query fails without them, which keeps them for the narrow passages D3 meant them for. That change is being built.
 
 ## How these were checked
 
