@@ -66,3 +66,37 @@ def test_flat_object_gets_only_grasps_from_above():
 @pytest.mark.parametrize("height", [0.02, 0.12])
 def test_object_wider_than_the_hand_has_no_candidates(height):
     assert generate_candidates(box_cloud((0.5, 0.0), (0.11, 0.11, height)), CONFIG) == []
+
+
+def test_top_grasps_of_a_tall_object_reach_as_deep_as_the_palm_allows():
+    height = 0.12
+    candidates = generate_candidates(box_cloud((0.5, 0.0), (0.05, 0.05, height)), CONFIG)
+
+    lowest = min(c.position[2] for c in candidates if c.approach[2] < -0.999)
+
+    assert lowest == pytest.approx(height - CONFIG.finger_depth, abs=0.002)
+
+
+def test_side_grasps_stop_at_the_middle_of_a_thin_object():
+    center_x = 0.5
+    candidates = generate_candidates(box_cloud((center_x, 0.0), (0.02, 0.06, 0.12), camera=None), CONFIG)
+
+    along_x = [c for c in candidates if abs(c.approach[0]) > 0.99]
+
+    assert along_x
+    for candidate in along_x:
+        passed_middle = (candidate.position[0] - center_x) * np.sign(candidate.approach[0])
+        assert passed_middle < 0.006  # the hidden-side thickening shifts the middle by 5 mm
+
+
+def test_tall_objects_get_side_grasps_at_two_heights():
+    candidates = generate_candidates(box_cloud((0.5, 0.0), (0.05, 0.05, 0.20)), CONFIG)
+
+    heights = {
+        round(float(c.position[2]), 2)
+        for c in candidates
+        # Level hand only: a rolled closing axis shifts the height while centering.
+        if abs(c.approach[2]) < 1e-6 and abs(c.rotation[2, 1]) < 1e-6
+    }
+
+    assert heights == {0.10, 0.13}

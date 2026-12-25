@@ -4,6 +4,11 @@ A finger's contact is where it first meets the cloud as the hand closes. With on
 camera view a side of the object may be missing, so each test has three outcomes:
 pass, fail, or unknown when a contact surface was never seen. Unknown is never
 counted as a pass.
+
+That leaves most grasps without a single pass, so ranking also weighs what one
+view does show: how far the grasp sits from the object's middle, how much of the
+object's footprint is left at their height and above, and how far below the
+object's top they reach.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from scipy.spatial.transform import Rotation
 from robust_manipulation.config import GraspConfig
 from robust_manipulation.data import GraspCandidate
 
-from .cloud import voxel_downsample
+from .cloud import robust_bounds, voxel_downsample
 
 NORMAL_NEIGHBORS = 12
 # Half the width of the finger pad, across the closing direction.
@@ -32,6 +37,18 @@ MIN_CONTACT_SEPARATION = 0.005
 # A surface turned this far from the closing axis is the rim of another face
 # (such as the top face's edge), so the face the finger would press on is unseen.
 RIM_ANGLE_DEGREES = 70
+
+# Weights of the ranking score. Fitted loosely to simulated lifts of YCB objects;
+# the ranking changes little when any of them is halved or doubled.
+PASS_WEIGHT = 1.0
+FAIL_WEIGHT = 0.5
+FOOTPRINT_WEIGHT = 1.5
+OFF_CENTER_WEIGHT = 20.0  # per meter
+DEPTH_WEIGHT = 40.0  # per meter
+# Below this depth the pads are clear of a lip or rim, so deeper earns nothing more.
+USEFUL_DEPTH = 0.02
+# Points this far below the TCP still belong to the part of the object being held.
+HELD_PART_MARGIN = 0.01
 
 
 class Contact(Enum):
@@ -94,11 +111,10 @@ def rank_candidates(
     friction_range: tuple[float, float] = (0.4, 0.6),
     config: GraspConfig | None = None,
 ) -> list[GraspCandidate]:
-    """Copies of the candidates with `score` set to the robust score, best first.
+    """Copies of the candidates with `score` set to the ranking score, best first.
 
-    One view often hides a contact face, leaving many grasps at score 0. Ties go
-    to the grasp the cloud speaks against least often, then to the one that
-    approaches most from above, which reaches into the least unseen space.
+    The score adds the shares of perturbed poses that pass and fail the antipodal
+    test to the three shape terms. It can be negative.
     """
     config = config or GraspConfig()
     if not candidates:
@@ -112,12 +128,62 @@ def rank_candidates(
             candidate, cloud, normals, rng, samples,
             position_sigma, rotation_sigma_degrees, friction_range, config,
         )
-        score = verdicts.count(Contact.PASS) / samples
-        not_failed = 1 - verdicts.count(Contact.FAIL) / samples
-        key = (score, not_failed, -candidate.approach[2])
-        ranked.append((key, replace(candidate, score=score)))
-    ranked.sort(key=lambda entry: entry[0], reverse=True)
-    return [candidate for _, candidate in ranked]
+        score = (
+            PASS_WEIGHT * verdicts.count(Contact.PASS) / samples
+            - FAIL_WEIGHT * verdicts.count(Contact.FAIL) / samples
+            + FOOTPRINT_WEIGHT * footprint_fill(candidate, cloud)
+            - OFF_CENTER_WEIGHT * off_center_distance(candidate, cloud)
+            + DEPTH_WEIGHT * depth_below_top(candidate, cloud)
+        )
+        ranked.append(replace(candidate, score=score))
+    ranked.sort(key=lambda candidate: candidate.score, reverse=True)
+    return ranked
+
+
+def off_center_distance(candidate: GraspCandidate, points: np.ndarray) -> float:
+    """Horizontal distance from the TCP to the middle of the object's bounding box.
+
+    A grasp off to the side leaves gravity a lever to turn the object in the
+    fingers. A side grasp that stops short of the middle closes on the narrow
+    front of a round object.
+    """
+    low, high = robust_bounds(points)
+    return float(np.linalg.norm(((low + high) / 2 - candidate.position)[:2]))
+
+
+def footprint_fill(candidate: GraspCandidate, points: np.ndarray) -> float:
+    """How much of the object's footprint is left from the TCP height up, 0 to 1.
+
+    It is small on a bottle's cap or neck, where the fingers slip off, although
+    the hand could not tell from the bottle's overall width. Everything above the
+    TCP counts, not one slice: below the top face, one view sees only a thin
+    strip of a box.
+    """
+    closing = candidate.rotation[:, 1] * [1.0, 1.0, 0.0]
+    closing /= max(np.linalg.norm(closing), 1e-9)
+    across = np.array([-closing[1], closing[0], 0.0])
+
+    held = points[points[:, 2] >= candidate.position[2] - HELD_PART_MARGIN]
+    if len(held) == 0:
+        return 0.0
+    fill = 1.0
+    for axis in (closing, across):
+        fill *= _span(held @ axis) / max(_span(points @ axis), 1e-9)
+    return float(min(fill, 1.0))
+
+
+def depth_below_top(candidate: GraspCandidate, points: np.ndarray) -> float:
+    """How far the TCP sits below the object's top, up to USEFUL_DEPTH.
+
+    A shallow grasp pinches the rim of a can or the lip of a tin and slips off.
+    """
+    _, top = robust_bounds(points[:, 2])
+    return float(np.clip(top - candidate.position[2], 0.0, USEFUL_DEPTH))
+
+
+def _span(values: np.ndarray) -> float:
+    low, high = robust_bounds(values)
+    return high - low
 
 
 def _sample_verdicts(
