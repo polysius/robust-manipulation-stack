@@ -53,6 +53,12 @@ The evaluation writes one JSON line per trial under `results/` and prints a summ
 
 The sampler study applies D3's decision rule: every sampler plans the same queries on the same maps, and the report says whether any of them replaces uniform.
 
+```bash
+.venv/bin/python -m robust_manipulation.evaluation.compare results/eval.jsonl --baseline default --variant self-calibrated
+```
+
+The comparison pairs two variants' trials by scene type and seed and reports the seeds gained and lost, the collisions and an exact McNemar p-value. It takes one or more result files, and `--json` prints the same report for scripts.
+
 Results so far are in `docs/decisions.md`, from "First evaluation" on. Its "Waiting on the owner" list near the top collects the choices the measurements leave open.
 
 ## Files
