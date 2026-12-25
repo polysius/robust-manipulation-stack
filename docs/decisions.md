@@ -11,7 +11,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 - **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
 - **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation").
-- **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged it raised beside-scene success from 42% to 62% with no collisions; in hidden scenes it lost 3 trials net, to the cameras' calibration mismatch ("A second view").
+- **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -299,7 +299,18 @@ D2 says another view should recover what one camera cannot see, so the evaluatio
 
 **Beside a hidden object, the second view does what D2 expects.** 15 scenes gained a success (7 of them where one camera found no grasp) and 5 lost one. It beats treating unknown space as free, 62% against 60%, without that policy's 7 collisions.
 
-**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 generated no grasp candidates at all, as did beside seed 11. The cause is calibration: each camera carries its own error, and in these scenes the two views of the target sit 1.7 to 2.8 cm apart. The merged target cloud then measures 7.7 to 11.4 cm across every closing direction, more than the gripper opens, while each view alone gives over 100 candidates, and so does the merged cloud with no calibration error. Registering each extra camera's cloud to the first, as multi-camera cells do, should remove this; it is being built.
+**Elsewhere it is not free.** In hidden scenes 3 trials gained and 6 lost. Seeds 11 and 14 generated no grasp candidates at all, as did beside seed 11. The cause is calibration: each camera carries its own error, and in these scenes the two views of the target sit 1.7 to 2.8 cm apart. The merged target cloud then measures 7.7 to 11.4 cm across every closing direction, more than the gripper opens, while each view alone gives over 100 candidates, and so does the merged cloud with no calibration error. Registering each extra camera's cloud to the first, as multi-camera cells do, removes this.
+
+**Registration.** Before its frames go into the map, each extra camera's cloud is now aligned to the primary camera's by point-to-plane ICP on the static scene (commit 649251d, `mapping/registration.py`). The correction may move a camera at most 5 cm and 5°, and is dropped otherwise. That fixes the error between the cameras, not the error of both against the robot: after registration both carry the primary camera's error. On the same seeds, before the guarded approach existed (`results/twoview-registered/`):
+
+| Scenes | Two cameras | Registered | Ideal registration | Collisions |
+|---|---|---|---|---|
+| hidden (20) | 10 | 12 | 12 | 0 |
+| beside (50) | 31 | 28 | 28 | 0 |
+
+The gap between the two cameras' views fell from a median of 27.5 mm to 2.4 mm on the beside seeds. Hidden seeds 11 and 14 and beside seed 11 get grasp candidates again and succeed. "Ideal registration" moves the second camera by exactly the primary camera's error, using ground truth; it gives the same totals, so what registration leaves is the shared error against the robot, not a registration fault. Beside falls from 31 to 28, but seed by seed 6 trials gained and 9 lost, nearly all failed grasps, and the ideal run lands on 28 as well. That churn is the size of the noise from calibration error against the robot, so the 31 was not a level registration gave up. Registration adds 6 to 9 s per trial.
+
+So with registration, a second camera gives beside 56% against one camera's 42% (21 of 50), and hidden 12 against 13 of 20, with no collisions. On success alone it no longer beats treating unknown space as free (56% against 60%), but it keeps a zero collision count against that policy's 7.
 
 **The target's shadow with two cameras.** The first version freed, for the fingers, the space behind the target as seen from either camera. A voxel behind the target for one camera but in view of the other, and not behind the target from there, is hidden from that camera by something else, possibly the neighbor it belongs to. The shadow now keeps only what the target hides from every camera that could see it. That cost 3 beside successes (34 of 50 before, `results/twoview-union/`), with no collision in either version.
 
