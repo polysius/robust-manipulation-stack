@@ -9,7 +9,8 @@ The steps follow docs/decisions.md:
 - propose PCA grasps, rank them by robust quality, keep the reachable ones;
 - plan with one lazy PRM (D3): start to pre-grasp, then post-lift to a fixed
   drop-off configuration with the target attached; the approach, closing and
-  lift are short straight motions;
+  lift are short straight motions, and the approach stops and shifts when a
+  finger touches something early;
 - execute in MuJoCo, holding the object by friction, and compare every planned
   path with the true scene to count false-free plans (D1).
 """
@@ -38,6 +39,7 @@ from robust_manipulation.grasping.filtering import reachable_grasps
 from robust_manipulation.grasping.pca_grasps import generate_candidates
 from robust_manipulation.grasping.scoring import rank_candidates
 from robust_manipulation.grasping.segmentation import target_points_from_labels
+from robust_manipulation.guarded_approach import guarded_approach
 from robust_manipulation.mapping import (
     CameraFrustum,
     FrustumUnion,
@@ -52,6 +54,7 @@ from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.prm import LazyPRM
 from robust_manipulation.planning.robot_model import PandaModel
 from robust_manipulation.planning.samplers import make_sampler
+from robust_manipulation.planning.straight_line import is_path_valid, straight_line_path
 from robust_manipulation.sim.camera import DepthCamera, draw_extrinsic_error
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.ground_truth import GroundTruth
@@ -88,6 +91,7 @@ class TrialResult:
     # a "no_plan" trial finds a plan. None for every other outcome.
     blocked_by_unknown: bool | None = None
     touched_target_before_close: bool | None = None  # None unless the plan was executed
+    approach_corrections: int | None = None  # times the hand backed out and shifted
     plan_stats: list[dict] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -132,6 +136,7 @@ class GraspPlan:
     candidate: GraspCandidate
     transit_path: np.ndarray  # start to pre-grasp
     q_pregrasp: np.ndarray
+    approach_path: np.ndarray  # pre-grasp to grasp, TCP on a straight line
     q_grasp: np.ndarray
     q_lift: np.ndarray
     transfer_path: np.ndarray  # post-lift to drop-off
@@ -214,7 +219,10 @@ def run_trial(
     target = scene.target_body_id
     result.false_free = planned_paths_collide(ground_truth, plan, config.planner.edge_step, target)
     with _timed(timings, "execution"):
-        result.collided, result.touched_target_before_close = execute(executor, plan)
+        execution = execute(executor, plan, robot, approach_checker)
+        result.collided = execution.collided
+        result.touched_target_before_close = execution.touched_target_before_close
+        result.approach_corrections = execution.approach_corrections
         result.grasp_succeeded = executor.grasp_succeeded(target, SUCCESS_LIFT)
     if result.collided:
         result.outcome = "collision"
@@ -383,14 +391,18 @@ def plan_first_feasible_grasp(
     Appends one entry to `stats` per step tried, so a grasp that drops out
     says where: the transit or transfer query, the straight approach, or the lift.
     """
-    for index, (candidate, q_pregrasp, q_grasp) in enumerate(reachable):
+    for index, (candidate, q_pregrasp, _) in enumerate(reachable):
         transit = planner.query(q_start, q_pregrasp, setup.transit)
         stats.append({"grasp": index, "query": "transit", **transit.stats})
         if not transit.solved:
             continue
-        if not setup.approach.is_edge_valid(q_pregrasp, q_grasp):
-            stats.append({"grasp": index, "query": "approach", "reason": "blocked"})
+        line = straight_line_path(robot, q_pregrasp, candidate.position, candidate.rotation)
+        approach_path = None if line is None else np.vstack([q_pregrasp, line])
+        if approach_path is None or not is_path_valid(setup.approach, approach_path):
+            reason = "no_ik" if approach_path is None else "blocked"
+            stats.append({"grasp": index, "query": "approach", "reason": reason})
             continue
+        q_grasp = approach_path[-1]
 
         q_lift = robot.solve_ik(candidate.position + [0.0, 0.0, LIFT_HEIGHT], candidate.rotation, q_grasp)
         if q_lift is None or not setup.approach.is_edge_valid(q_grasp, q_lift):
@@ -401,7 +413,9 @@ def plan_first_feasible_grasp(
         transfer = planner.query(q_lift, DROP_OFF, setup.transfer_for(index, q_grasp))
         stats.append({"grasp": index, "query": "transfer", **transfer.stats})
         if transfer.solved:
-            return GraspPlan(index, candidate, transit.path, q_pregrasp, q_grasp, q_lift, transfer.path)
+            return GraspPlan(
+                index, candidate, transit.path, q_pregrasp, approach_path, q_grasp, q_lift, transfer.path
+            )
     return None
 
 
@@ -428,24 +442,32 @@ def _map_setup(robot, config, grids, perception, transit_checker, approach_check
     return PlanningSetup(transit_checker, approach_checker, transfer_for)
 
 
-def execute(executor: Executor, plan: GraspPlan) -> tuple[bool, bool]:
-    """Run the plan in simulation.
+@dataclass
+class Execution:
+    """What happened when the plan ran in simulation."""
 
-    Returns whether the robot touched anything but the target, and whether it
-    touched the target before the fingers started to close.
-    """
-    before_close = [
-        executor.open_gripper(),
-        executor.follow(plan.transit_path),
-        executor.follow(plan.q_grasp[None]),  # straight approach
-    ]
+    collided: bool  # the robot touched something other than the target
+    touched_target_before_close: bool
+    approach_corrections: int
+
+
+def execute(
+    executor: Executor, plan: GraspPlan, robot: PandaModel, approach_checker: ConfigurationChecker
+) -> Execution:
+    """Run the plan in simulation."""
+    before_close = [executor.open_gripper(), executor.follow(plan.transit_path)]
+    approach = guarded_approach(executor, robot, approach_checker, plan.candidate, plan.approach_path)
+    before_close += approach.motions
     from_close = [
         executor.close_gripper(),
         executor.follow(plan.q_lift[None]),
         executor.follow(plan.transfer_path),
     ]
-    collided = any(step.collided for step in before_close + from_close)
-    return collided, any(step.touched_target for step in before_close)
+    return Execution(
+        collided=any(step.collided for step in before_close + from_close),
+        touched_target_before_close=any(step.touched_target for step in before_close),
+        approach_corrections=approach.corrections,
+    )
 
 
 def planned_paths_collide(ground_truth: GroundTruth, plan: GraspPlan, step: float, target: int) -> bool:
@@ -455,7 +477,7 @@ def planned_paths_collide(ground_truth: GroundTruth, plan: GraspPlan, step: floa
     not move the held object with the hand, so the carried object itself is not
     checked during transfer.
     """
-    approach_and_lift = np.array([plan.q_pregrasp, plan.q_grasp, plan.q_lift])
+    approach_and_lift = np.vstack([plan.approach_path, plan.q_lift])
     return (
         path_collides(ground_truth, plan.transit_path, step)
         or path_collides(ground_truth, approach_and_lift, step, allowed_body_ids=[target])
