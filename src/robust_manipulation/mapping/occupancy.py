@@ -154,27 +154,38 @@ def _one_point_per_voxel(points: np.ndarray, resolution: float) -> np.ndarray:
     the extra points only cost ray tracing time."""
     if len(points) == 0:
         return points.reshape(0, 3)
-    _, first = np.unique(_voxel_keys(points, resolution), axis=0, return_index=True)
+    _, first = np.unique(_pack(_voxel_keys(points, resolution)), return_index=True)
     return points[np.sort(first)]
+
+
+# Voxel keys are packed into one int64 (21 bits per axis) so that sorting and
+# set operations run on plain integers instead of rows, which is much faster.
+_KEY_BITS = 21
+_KEY_OFFSET = 1 << (_KEY_BITS - 1)  # keys from about -1e6 to 1e6 voxels: 10 km at 1 cm
+_KEY_MASK = (1 << _KEY_BITS) - 1
+
+
+def _pack(keys: np.ndarray) -> np.ndarray:
+    shifted = keys + _KEY_OFFSET
+    return (shifted[:, 0] << (2 * _KEY_BITS)) | (shifted[:, 1] << _KEY_BITS) | shifted[:, 2]
+
+
+def _unpack(packed: np.ndarray) -> np.ndarray:
+    columns = [(packed >> (2 * _KEY_BITS)) & _KEY_MASK, (packed >> _KEY_BITS) & _KEY_MASK, packed & _KEY_MASK]
+    return np.column_stack(columns) - _KEY_OFFSET
 
 
 def _unique_rows(keys: np.ndarray) -> np.ndarray:
     if len(keys) == 0:
         return keys.reshape(0, 3)
-    return np.unique(keys, axis=0)
+    return _unpack(np.unique(_pack(keys)))
 
 
 def _rows_in(keys: np.ndarray, other: np.ndarray) -> np.ndarray:
     """Mask of the rows of keys that also appear in other."""
     if len(keys) == 0 or len(other) == 0:
         return np.zeros(len(keys), dtype=bool)
-    return np.isin(_row_ids(keys), _row_ids(other))
-
-
-def _row_ids(keys: np.ndarray) -> np.ndarray:
-    """View each (i, j, k) row as one opaque value, so whole rows compare at once."""
-    keys = np.ascontiguousarray(keys, dtype=np.int64)
-    return keys.view(np.dtype((np.void, keys.dtype.itemsize * 3))).ravel()
+    return np.isin(_pack(keys), _pack(other))
 
 
 def _grid_over_box(
