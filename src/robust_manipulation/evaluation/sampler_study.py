@@ -74,6 +74,7 @@ SCENE_TYPES = {
     "open": {"hidden_obstacle": False},
     "hidden": {"hidden_obstacle": True},
     "narrow": {"hidden_obstacle": False, "narrow_reach": True},
+    "post": {"hidden_obstacle": False, "blocking_post": True},
 }
 QUERIES = ("transit", "transfer")
 # Collision-free points used to look for the largest empty gap between roadmap nodes.

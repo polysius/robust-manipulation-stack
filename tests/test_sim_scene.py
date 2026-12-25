@@ -111,3 +111,34 @@ def test_narrow_reach_scenes_wall_the_target_into_a_slot(seed):
 def test_a_narrow_reach_has_no_hidden_obstacle():
     with pytest.raises(ValueError):
         sample_scene_spec(np.random.default_rng(0), StackConfig(), narrow_reach=True)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_post_scenes_stand_a_tall_post_on_the_drop_off_side_of_the_target(seed):
+    config = StackConfig()
+    spec = sample_scene_spec(
+        np.random.default_rng(seed), config, hidden_obstacle=False, blocking_post=True
+    )
+    target, post = spec.placements
+
+    assert target.name == spec.target and post.name == "post"
+    assert visible_share(target, [post], config.camera) >= 0.5
+    # The drop-off is on the robot's right, so the post's bearing is the smaller one.
+    assert np.arctan2(post.xy[1], post.xy[0]) < np.arctan2(target.xy[1], target.xy[0])
+    assert post.size[1] > 2 * world_vertices(target)[:, 2].max()
+    vertices = world_vertices(post)
+    assert np.all(vertices >= np.array(config.workspace.box_min))
+    assert np.all(vertices <= np.array(config.workspace.box_max))
+    table_low = np.subtract(config.workspace.table_center, config.workspace.table_half_size)
+    table_high = np.add(config.workspace.table_center, config.workspace.table_half_size)
+    assert np.all(vertices[:, :2] >= table_low[:2])
+    assert np.all(vertices[:, :2] <= table_high[:2])
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [{}, {"hidden_obstacle": False, "narrow_reach": True}],  # the default hides an obstacle
+)
+def test_a_blocking_post_rejects_other_scene_types(flags):
+    with pytest.raises(ValueError):
+        sample_scene_spec(np.random.default_rng(0), StackConfig(), blocking_post=True, **flags)
