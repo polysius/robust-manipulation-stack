@@ -243,6 +243,40 @@ Fifteen seeds do not separate the two policies: the success intervals overlap, a
 
 Across all scene types, the largest failure is the grasp itself: 28 of 90 trials planned and executed a grasp that slipped during the lift.
 
+## Second evaluation
+
+`results/eval-fourth.jsonl`: the same two policies after the grasp ranking change, 50 beside seeds and 20 each of open and hidden, with the oracle now also scoring trials where the map rejected every grasp. The beside trials ran at commit d085f87. The open and hidden trials started after the D1 and D2 measurements were merged (1be155b), so only they carry the new fields. Those measurements do not touch the trial's random draws, and replays of sample seeds gave the same outcomes at both commits.
+
+| Variant | Scenes | Success (95% interval) | Collisions (95% interval) | No grasp or plan | False-blocked |
+|---|---|---|---|---|---|
+| default | beside | 21 of 50 (29% to 56%) | 0 (0% to 7%) | 16 | 16 of 16 |
+| default | hidden | 13 of 20 (43% to 82%) | 0 | 1 | 0 of 1 |
+| default | open | 15 of 20 (53% to 89%) | 0 | 2 | 2 of 2 |
+| unknown-free | beside | 30 of 50 (46% to 72%) | 7 (7% to 26%) | 3 | 3 of 3 |
+| unknown-free | hidden | 15 of 20 (53% to 89%) | 0 | 1 | 0 of 1 |
+| unknown-free | open | 16 of 20 (58% to 92%) | 0 | 2 | 2 of 2 |
+
+**D2 prevents collisions where they matter, and pays for it in success.** In beside scenes, treating unknown space as free collided in 7 of 50 trials, 6 of them already in the planned path, and D2 in none; the intervals do not overlap. Paired by seed, unknown-as-free succeeded where D2 did not in 14 scenes, 12 of them where D2 found no grasp, and D2 succeeded where unknown-as-free did not in 5, 3 of them collisions. In open and hidden scenes neither policy collided, and D2's lower success is within the noise.
+
+**Why D2 finds no grasp beside a hidden object.** A replay of all 15 such scenes found no bug. The target stands partly in the occluder's shadow (55% to 82% of it visible), and in every scene each of the top 20 grasps puts the hand, the fingers or the pre-grasp pose into unknown space behind the occluder. That is D2 working as written: the hidden object sits in exactly that kind of space. Padding, the target's shadow region and the closing direction were each ruled out. The loosenings that would recover these scenes, measured as reachability against ground truth:
+
+| Loosening | Scenes with a reachable grasp | First grasp collides in ground truth |
+|---|---|---|
+| None (D2) | 0 of 15 | |
+| The target's shadow runs 0.5 m instead of the gripper's opening | 1 of 15 | 0 of 1 |
+| Fingers may enter any unknown space | 6 of 15 | 0 of 6 |
+| Hand and fingers may enter any unknown space | 15 of 15 | 3 of 15 |
+| All unknown space free | 15 of 15 | 2 of 15 |
+
+Freeing unknown space for the fingers alone had no collisions here, but 6 scenes cannot show it is safe, and it breaks D2's "nothing else is freed". D2's own answer is a second view, which is being measured as an optional `two-views` variant. Whether to loosen D2 is the owner's call.
+
+**D1: after 5 frames the map is nearly binary.** Across the 80 open and hidden trials, 98.3% to 98.8% of observed voxels sit at the lower clamp and 0.9% to 1.2% at the upper clamp. The threshold sweep (0.3 and 0.7) is running; with so few voxels in between, little change is expected, which is D1's sign that the probabilities carry little the planner needs.
+
+**Smaller findings.**
+- The fingers needed D2's grasp exception at 58 of 74 executed grasp poses.
+- The hand touched the target before closing in 24 of 74 executed trials. Those grasps failed 8 times in 24, against 7 in 50 without an early touch, so the approach's accuracy is the next thing to improve in grasping.
+- The 2 open-scene trials without a grasp were not blocked by unknown space; the oracle found plans for both, so padding or noisy occupied voxels blocked them.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
