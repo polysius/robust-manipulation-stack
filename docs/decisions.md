@@ -2,7 +2,7 @@
 
 Answers to the four open questions from the README. D1 and D2 decide how the occupancy map talks to the PRM planner. D3 decides what the planner's sampler is, and D4 what the evaluation runs on.
 
-Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either.
+Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed".
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
 
@@ -67,7 +67,7 @@ Unknown voxels block. Two rules decide what counts as unknown or blocked in the 
 
 **Robot filter.** Remove the robot's own points from each depth image before it goes into the map, using the joint state at the moment the image was taken. Sense from a pose where the arm is out of the camera's view when the task allows it, so the arm does not shadow the table. The start state of every query is valid by definition, and the robot's padded body at that state counts as free.
 
-**Static cell model.** The map covers a workspace box around the robot's reach. A static model of the cell (table, walls, mounting) is always occupied, and it wins over every exception below. Space outside the camera's view, such as the volume near the base and above the frustum, is free unless the cell model says otherwise. This rests on one assumption the evaluation has to respect: the camera sees the whole table, and clutter only sits on the table.
+**Static cell model.** The map covers a workspace box around the robot's reach. A static model of the cell (table, walls, mounting) is always occupied, and it wins over every exception below. Space outside the camera's view, such as the volume near the base and above the frustum, is free unless the cell model says otherwise. This rests on one assumption the evaluation has to respect: the camera sees the whole table, and clutter only sits on the table. By the same assumption, unknown space outside the table's column (the volume above its footprint) is free, which covers the space the robot's base hides from the camera. That sentence was added during integration and awaits the owner's review (see "What the first integration changed").
 
 **Grasp exception.** A single depth view sees only the camera-facing side of the target, so a side grasp puts one finger in the target's own occlusion shadow. For the finger links only, unknown voxels in that shadow count as free: the voxels along camera rays behind the target's points, up to the gripper's maximum opening along each ray. Nothing else is freed. The hidden backs of neighboring objects and the table behind the target still block. The exception holds through approach and closing, and the fingers may touch the target's own voxels while they close. Once the fingers close, the target is attached to the gripper as a collision object. Until the next scan updates them, the target's old voxels and its shadow are ignored in checks against the fingers and the attached target, so retreat and lift do not start in collision.
 
@@ -203,6 +203,26 @@ The evaluation adds what the red team asked for:
 ### If the hardware changes
 
 With an NVIDIA GPU, MuJoCo's batched backends (MJX or MuJoCo Warp) run many randomized trials at once on the same models. With a physical robot, Franka now sells the FR3, which Menagerie also models, and the physical YCB kit matches the meshes.
+
+## What the first integration changed
+
+The first end-to-end runs failed in ways the decisions did not foresee. Each fix below is in the code; the first two touch D2 and are for the owner to confirm.
+
+**The base's shadow is free (D2, cell model).** The camera faces the robot across the table, so the robot's base hides a wedge of space behind it. That space is in view but unknown, and D2 blocked it. Turning the first joint toward almost any target swings the shoulder into it. Only 0.2% of uniform joint samples passed the collision check. Freeing unknown space outside the table's column, as the cell model's own assumption implies, raised that to 30%. Samples that leave the workspace box still count as blocked, so the box acts as a wall behind the robot.
+
+**The arm starts parked above the camera's view (D2, robot filter).** Menagerie's home pose holds the hand over the table, and its shadow cut off every path down to the objects. D2 already asks to sense with the arm out of view; trials now start from an upright pose that leaves only the base column in view.
+
+**The camera driver filters flying pixels.** Mixed pixels at silhouettes put points behind objects, where no later ray can clear them. They blocked the far finger of top grasps and stretched a 5 cm brick past the gripper's 8 cm opening. The capture now drops pixels whose depth jumps more than 2 cm from a neighbor, as depth SDKs do, and the grasp cloud also passes a statistical outlier filter. The noise model is unchanged. The fingers' free region still covers every point labeled as the target, flying pixels included.
+
+**Grasp depth follows the collision model.** The hand's spheres used to reach 2.2 cm behind the TCP against 3.7 cm for the real mesh, and D1 pads every sphere by 1 cm, so grasps as deep as the configured 4 cm palm never passed the check. The palm now has its own row of spheres (3.1 cm), and candidate depth is set from the model.
+
+**The carried object stays above the table and clears its old place.** The target's shadow ran on below the table top, and a 15 cm lift left a tall object overlapping its own unknown surroundings. The held object is now cut at the table top and lifted 25 cm before transfer.
+
+**Map insertion traces every ray exactly, inside the workspace box.** Rays from pixels with no return were most of the 11.7 s a frame took to insert. Rays now end where they leave the box, which is all the dense grid reads, and an exact voxel traversal replaced sampling every half voxel. An intermediate speedup kept one ray per voxel at the ray's far end; rays that end in the same voxel can still pass on either side of a voxel nearer the camera, and the holes it left in open space blocked the arm, because unknown space blocks. A frame now takes about 0.8 s with no holes.
+
+**The false-blocked oracle replays the whole grasp chain.** It first replanned only the path to the first grasp. In the cases it flagged, the stack had found that path and then dropped every grasp at the lift, so the flag compared different things. The oracle now runs the stack's chain (transit, approach, lift, transfer) for the same grasps on ground truth with ten times the budget. Ground truth does not carry the object with the hand, so the oracle's transfer is more permissive than the stack's. Each grasp the stack drops records the step where it dropped.
+
+**Scenes now test D2 directly.** Hidden objects were placed behind an occluder but the target was placed at random, so the hidden object was almost never near a finger or a link, and treating unknown space as free caused no collisions. Beside scenes stand the target 2 to 4 cm from the hidden object.
 
 ## How these were checked
 
