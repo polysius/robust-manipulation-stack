@@ -51,10 +51,10 @@ def _with_camera(**changes):
     return lambda config: replace(config, camera=replace(config.camera, **changes))
 
 
-# How far a real cell may be from the simulated one (ImperfectionConfig). Encoders
-# half to one milliradian off are about a millimeter at the hand. Intel states under
-# 1% depth error for a D400, and a few tenths of a percent is 2 to 5 mm at 1 m. The
-# model and table sizes are judgment calls.
+# How far a real cell may be from the simulated one (ImperfectionConfig). All four
+# sizes are judgment calls. Encoders half to one milliradian off are about a
+# millimeter at the hand, which assumes a calibrated arm. A depth scale off by a few
+# tenths of a percent is 2 to 5 mm at 1 m; a real D400 may be worse.
 ENCODER_ERROR = {"encoder_offset": (0.0005, 0.001)}
 MODEL_MISMATCH = {"hull_scale_error": (0.01, 0.02), "hull_offset": (0.001, 0.002)}
 TABLE_ERROR = {"table_height_error": (0.002, 0.003), "table_tilt_degrees": 0.2}
