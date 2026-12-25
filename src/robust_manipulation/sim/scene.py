@@ -361,6 +361,16 @@ _SLOT_X = (0.45, 0.60)
 _SLOT_Y = (-0.15, 0.15)
 _SLOT_MAX_TURN = 0.3  # radians away from the camera's line of sight
 
+# The post (D3): the target on the robot's left and a tall post on its drop-off side, so
+# the straight joint-space motion to and from it sweeps into the post. The bearings and
+# distances are polar coordinates about the robot's base, which is how joint 1 swings the arm.
+_POST_TARGET_X = (0.45, 0.60)
+_POST_TARGET_Y = (0.08, 0.25)
+_POST_BEARING_STEP = (0.30, 0.50)  # radians from the target toward the drop-off side
+_POST_DISTANCE = (0.45, 0.55)  # from the base, where the forearm and hand pass
+_POST_RADIUS = 0.03
+_POST_HEIGHT = (0.40, 0.50)  # higher than the lifted hand, and still inside the camera's view
+
 
 def footprint_radius(placement: ObjectPlacement) -> float:
     vertices = world_vertices(placement)
@@ -542,12 +552,31 @@ def _try_sample_narrow_reach(rng: np.random.Generator, camera: CameraConfig) -> 
     return SceneSpec(placements=[target, *walls], target=name)
 
 
+def _try_sample_post(rng: np.random.Generator, camera: CameraConfig) -> SceneSpec | None:
+    name = str(rng.choice(TARGET_CANDIDATES))
+    xy = (float(rng.uniform(*_POST_TARGET_X)), float(rng.uniform(*_POST_TARGET_Y)))
+    target = ObjectPlacement(name, "ycb", xy, float(rng.uniform(-np.pi, np.pi)))
+
+    bearing = float(np.arctan2(xy[1], xy[0]) - rng.uniform(*_POST_BEARING_STEP))
+    distance = float(rng.uniform(*_POST_DISTANCE))
+    post = ObjectPlacement(
+        name="post",
+        kind="cylinder",
+        xy=(distance * float(np.cos(bearing)), distance * float(np.sin(bearing))),
+        size=(_POST_RADIUS, float(rng.uniform(*_POST_HEIGHT))),
+    )
+    if _overlaps(target, [post]) or visible_share(target, [post], camera) < _MIN_VISIBLE_SHARE:
+        return None
+    return SceneSpec(placements=[target, post], target=name)
+
+
 def sample_scene_spec(
     rng: np.random.Generator,
     config: StackConfig,
     hidden_obstacle: bool = True,
     target_beside_hidden: bool = False,
     narrow_reach: bool = False,
+    blocking_post: bool = False,
 ) -> SceneSpec:
     """A random reachable tabletop scene with a visible, graspable target.
 
@@ -557,15 +586,22 @@ def sample_scene_spec(
     object, so a grasp that treats the unseen gap as free can hit it (D2).
 
     `narrow_reach` makes a different scene: only the target, in a slot between two
-    tall walls (D3). It takes `hidden_obstacle=False`.
+    tall walls (D3). `blocking_post` makes another: only the target and a tall post
+    that the arm has to get around (D3). Both take `hidden_obstacle=False`.
     """
     if target_beside_hidden and not hidden_obstacle:
         raise ValueError("target_beside_hidden needs a hidden obstacle")
     if narrow_reach and hidden_obstacle:
         raise ValueError("a narrow reach has no hidden obstacle")
+    if blocking_post and hidden_obstacle:
+        raise ValueError("a blocking post has no hidden obstacle")
+    if blocking_post and narrow_reach:
+        raise ValueError("a scene is a narrow reach or a blocking post, not both")
     for _ in range(_MAX_ATTEMPTS):
         if narrow_reach:
             spec = _try_sample_narrow_reach(rng, config.camera)
+        elif blocking_post:
+            spec = _try_sample_post(rng, config.camera)
         else:
             spec = _try_sample(rng, config.camera, hidden_obstacle, target_beside_hidden)
         if spec is not None:
