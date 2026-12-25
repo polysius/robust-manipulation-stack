@@ -370,7 +370,7 @@ Six seeds gained a success and none lost one. The touches still happen about as 
 
 ## Third evaluation: the current stack
 
-`results/eval-sixth.jsonl`: both policies at commit a5237d2, with the straight guarded approach, 50 beside seeds and 30 each of open and hidden, oracle on. It predates the fix that keeps the approach's fallback and lift on checked motions (67f5736). Other jobs shared the machine, so its seconds per trial are not comparable with earlier runs.
+`results/eval-sixth.jsonl`: both policies at commit a5237d2, with the straight guarded approach, 50 beside seeds and 30 each of open and hidden, oracle on. It predates the fix that keeps the approach's fallback and lift on checked motions (67f5736); rerun with the fix on the same seeds and policy D2, without the oracle, no outcome changed in 110 trials, 11 of which corrected the approach (`results/approach-fix/`). Other jobs shared the machine, so its seconds per trial are not comparable with earlier runs.
 
 | Variant | Scenes | Success (95% interval) | Collisions (95% interval) | No grasp or plan | False-blocked |
 |---|---|---|---|---|---|
