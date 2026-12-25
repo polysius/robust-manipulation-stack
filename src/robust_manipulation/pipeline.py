@@ -38,10 +38,11 @@ from robust_manipulation.data import (
     VoxelState,
 )
 from robust_manipulation.evaluation.oracle import GroundTruthChecker, path_collides
+from robust_manipulation.evaluation.segment_score import SegmentScore, score_segment
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
 from robust_manipulation.grasping.filtering import reachable_grasps
 from robust_manipulation.grasping.proposal import propose_grasps
-from robust_manipulation.grasping.segmentation import target_points_from_labels
+from robust_manipulation.grasping.segmentation import segment_target_mask
 from robust_manipulation.guarded_approach import guarded_approach
 from robust_manipulation.mapping import (
     CameraFrustum,
@@ -66,7 +67,8 @@ from robust_manipulation.sim.camera import DepthCamera, draw_extrinsic_error
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.ground_truth import GroundTruth
 from robust_manipulation.sim.imperfections import imperfection_stream
-from robust_manipulation.sim.scene import SceneSpec, build_scene
+from robust_manipulation.sim.scene import Scene, SceneSpec, build_scene
+from robust_manipulation.sim.target_hint import target_hint
 
 # Meters the TCP rises straight up after closing: enough to lift the held object
 # clear of its neighbors (the tallest, the cracker box, is 21 cm) before transfer.
@@ -106,6 +108,8 @@ class TrialResult:
     grasp_attempts: list[dict] = field(default_factory=list)  # one per executed attempt
     retry_stopped_by: str | None = None  # why a failed grasp got no further attempt
     timings: dict[str, float] = field(default_factory=dict)
+    # The first look's segment against the labels; None unless segmentation is geometric.
+    segment_score: SegmentScore | None = None
 
 
 @dataclass
@@ -116,9 +120,10 @@ class Perception:
     voxels: VoxelGrid
     revision: int
     target_points: np.ndarray  # the target's surface, with flying pixels filtered out
-    target_hits: np.ndarray  # every point labeled as the target, flying pixels included
+    target_hits: np.ndarray  # every point segmented as the target, flying pixels included
     frustum: FrustumUnion  # one per camera, the primary camera's first
     view_target_points: list[np.ndarray]  # target_points split by the camera that saw them
+    segment_score: SegmentScore | None = None  # None unless segmentation is geometric
 
     @property
     def camera_positions(self) -> np.ndarray:
@@ -178,10 +183,13 @@ def run_trial(
         perception = sense(scene, config, rng)
     at_min, at_max = clamp_shares(perception.voxels.probabilities, config.map)
     if len(perception.target_points) == 0:
-        return TrialResult("no_target", clamp_min_share=at_min, clamp_max_share=at_max, timings=timings)
+        return TrialResult(
+            "no_target", clamp_min_share=at_min, clamp_max_share=at_max, timings=timings,
+            segment_score=perception.segment_score,
+        )
 
     q_start = perception.frames[-1].arm_qpos
-    result = TrialResult("no_grasp", timings=timings)
+    result = TrialResult("no_grasp", timings=timings, segment_score=perception.segment_score)
     proposal = propose_plan(robot, config, perception, q_start, rng, timings, result.plan_stats)
     result.candidates, result.reachable = proposal.candidates, len(proposal.reachable)
     result.clamp_min_share, result.clamp_max_share = at_min, at_max
@@ -403,15 +411,10 @@ def sense(
     for frame in frames:
         occupancy.insert(frame, max_range=config.camera.max_range)
 
-    # Ground-truth labels stand in for perception here (the sim-only segmenter).
-    # The labels include the flying pixels along the target's silhouette, as a real
-    # segmenter's cluster would. They are filtered out of the surface the grasps
-    # are built on, but the map marked their voxels too, so the target's region
-    # must still cover them.
-    view_hits = [
-        np.vstack([target_points_from_labels(f, scene.target_body_id) for f in captured])
-        for captured in view_frames
-    ]
+    # Either way of segmenting includes flying pixels along the target's silhouette.
+    # They are filtered out of the surface the grasps are built on, but the map
+    # marked their voxels too, so the target's region must still cover them.
+    view_hits, segment_score = _segment_views(scene, config, view_frames, rng)
     view_target_points = [remove_statistical_outliers(hits) for hits in view_hits]
     frustums = tuple(_frustum_of(captured[-1], config) for captured in view_frames)
     return Perception(
@@ -422,7 +425,46 @@ def sense(
         np.vstack(view_hits),
         FrustumUnion(frustums),
         view_target_points,
+        segment_score,
     )
+
+
+def _segment_views(
+    scene: Scene,
+    config: StackConfig,
+    view_frames: list[list[SensorFrame]],
+    rng: np.random.Generator,
+) -> tuple[list[np.ndarray], SegmentScore | None]:
+    """Each camera's points on the target, and how good they are if geometry chose them."""
+    hint = None
+    if config.segmentation.geometric:
+        hint = target_hint(scene, rng, config.segmentation.hint_offset)
+
+    view_points, view_labels, view_masks = [], [], []
+    for captured in view_frames:
+        points = np.vstack([frame.points for frame in captured])
+        labels = np.concatenate([frame.point_body_ids for frame in captured])
+        if config.segmentation.geometric:
+            mask = segment_target_mask(points, _table_top(config), hint)
+        else:
+            # Ground-truth labels stand in for perception here (the sim-only segmenter).
+            mask = labels == scene.target_body_id
+        view_points.append(points)
+        view_labels.append(labels)
+        view_masks.append(mask)
+
+    hits = [points[mask] for points, mask in zip(view_points, view_masks)]
+    if not config.segmentation.geometric:
+        return hits, None
+    score = score_segment(
+        np.concatenate(view_masks), np.concatenate(view_labels), scene.target_body_id, scene.body_ids.values()
+    )
+    return hits, score
+
+
+def _table_top(config: StackConfig) -> float:
+    """The height the stack believes the table's surface is at."""
+    return config.workspace.table_center[2] + config.workspace.table_half_size[2]
 
 
 def _capture_view(
@@ -589,8 +631,7 @@ def _build_planner(robot, config, transit_checker, rng) -> LazyPRM:
 
 def _map_setup(robot, config, grids, perception, transit_checker, approach_checker) -> PlanningSetup:
     """The stack's own checks: D2's grids, with the held object attached for transfer."""
-    table_top = config.workspace.table_center[2] + config.workspace.table_half_size[2]
-    held_object = _held_object_points(perception.voxels, grids.target_region, table_top)
+    held_object = _held_object_points(perception.voxels, grids.target_region, _table_top(config))
 
     def transfer_for(index: int, q_grasp: np.ndarray) -> GridChecker:
         attached = _attached_spheres(held_object, robot, q_grasp)

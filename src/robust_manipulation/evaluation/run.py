@@ -22,13 +22,14 @@ import multiprocessing
 import time
 import traceback
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
 from robust_manipulation.config import StackConfig
+from robust_manipulation.evaluation.segment_score import SegmentScore
 from robust_manipulation.evaluation.stats import wilson_interval
 from robust_manipulation.pipeline import run_trial
 from robust_manipulation.planning.robot_model import PandaModel
@@ -119,6 +120,19 @@ VARIANTS |= {
     ),
 }
 
+
+# The target found from geometry and a rough hint, in place of the simulator's labels.
+def _geometric_segmentation(config):
+    return replace(config, segmentation=replace(config.segmentation, geometric=True))
+
+
+VARIANTS |= {
+    "geometric-segmentation": _geometric_segmentation,
+    "geometric-segmentation-realistic": lambda config: _geometric_segmentation(
+        _with_imperfections(REALISTIC, self_calibrate=False)(config)
+    ),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
@@ -181,11 +195,18 @@ def run_job(job: Job) -> dict:
             "collision_checks": sum(s.get("collision_checks", 0) for s in result.plan_stats),
             "plan_stats": result.plan_stats,
             "timings": result.timings,
-        }
+        } | _segment_fields(result.segment_score)
     except Exception:
         record |= {"outcome": "error", "error": traceback.format_exc()}
     record["seconds"] = time.perf_counter() - started
     return record
+
+
+def _segment_fields(score: SegmentScore | None) -> dict:
+    """The record's segmentation columns, all None when the labels segmented the target."""
+    if score is None:
+        return {f"segment_{field.name}": None for field in fields(SegmentScore)}
+    return {f"segment_{name}": value for name, value in asdict(score).items()}
 
 
 def run_jobs(jobs: list[Job], out_path: Path, workers: int) -> list[dict]:

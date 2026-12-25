@@ -83,6 +83,20 @@ class CameraConfig:
 
 
 @dataclass
+class SegmentationConfig:
+    """How each camera's points are split into the target and everything else."""
+
+    # Off, the simulator's labels say which points are the target. On, the pipeline
+    # finds them from geometry, as a real system does (segment_target): it drops the
+    # table, clusters the rest and takes the cluster nearest a hint.
+    geometric: bool = False
+    # For geometric: a real cell is told roughly where the target is, by a click or a
+    # detector's box. The hint is the target's true center of mass moved this many
+    # meters in a random horizontal direction. 2 cm is a judgment call.
+    hint_offset: float = 0.02
+
+
+@dataclass
 class MapConfig:
     """OctoMap parameters (its defaults) and the D1 and D2 switches."""
 
@@ -181,6 +195,7 @@ class ImperfectionConfig:
 class StackConfig:
     workspace: WorkspaceConfig = field(default_factory=WorkspaceConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
+    segmentation: SegmentationConfig = field(default_factory=SegmentationConfig)
     map: MapConfig = field(default_factory=MapConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)

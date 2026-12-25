@@ -37,16 +37,29 @@ def segment_target(
     form clusters too, so pass a hint when the scene has them.
     """
     points = np.asarray(points, dtype=float).reshape(-1, 3)
-    above_table = points[points[:, 2] > table_height + TABLE_CLEARANCE]
-    if len(above_table) == 0:
-        return above_table
+    return points[segment_target_mask(points, table_height, hint)]
+
+
+def segment_target_mask(
+    points: np.ndarray, table_height: float = 0.0, hint: np.ndarray | None = None
+) -> np.ndarray:
+    """segment_target as a mask (N,) over `points`, for callers with data per point."""
+    mask = np.zeros(len(points), dtype=bool)
+    above_table = points[:, 2] > table_height + TABLE_CLEARANCE
+    if above_table.any():
+        mask[above_table] = _in_chosen_cluster(points[above_table], hint)
+    return mask
+
+
+def _in_chosen_cluster(above_table: np.ndarray, hint: np.ndarray | None) -> np.ndarray:
+    """Which of the points above the table belong to the cluster segment_target returns."""
 
     thinned = voxel_downsample(above_table, CLUSTER_VOXEL)
     labels = _connected_clusters(thinned)
     sizes = np.bincount(labels)
     candidates = np.flatnonzero(sizes >= MIN_CLUSTER_SIZE)
     if len(candidates) == 0:
-        return above_table[:0]
+        return np.zeros(len(above_table), dtype=bool)
 
     if hint is None:
         chosen = candidates[np.argmax(sizes[candidates])]
@@ -54,9 +67,9 @@ def segment_target(
         distances = np.linalg.norm(thinned - np.asarray(hint), axis=1)
         chosen = min(candidates, key=lambda label: distances[labels == label].min())
 
-    # Hand back the original points, each labeled by its nearest thinned point.
+    # Answer for the original points, each labeled by its nearest thinned point.
     _, nearest = cKDTree(thinned).query(above_table)
-    return above_table[labels[nearest] == chosen]
+    return labels[nearest] == chosen
 
 
 def _connected_clusters(points: np.ndarray) -> np.ndarray:

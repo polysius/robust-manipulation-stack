@@ -12,6 +12,7 @@ from robust_manipulation.pipeline import DROP_OFF, Perception, build_grids, run_
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.robot_model import PandaModel
 from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
+from robust_manipulation.sim.target_hint import target_hint
 
 
 @pytest.mark.sim
@@ -113,6 +114,32 @@ def test_a_second_look_keeps_the_calibration_error_and_draws_new_noise():
         np.testing.assert_array_equal(before.camera_position, again.camera_position)
         np.testing.assert_array_equal(before.camera_rotation, again.camera_rotation)
         assert not np.array_equal(before.depth, again.depth)
+
+
+@pytest.mark.sim
+def test_geometric_segmentation_finds_a_lone_brick_and_scores_itself(monkeypatch):
+    spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
+    hints = []
+
+    def record(*args):
+        hints.append(target_hint(*args))
+        return hints[-1]
+
+    monkeypatch.setattr(pipeline, "target_hint", record)
+
+    def sensed(variant):
+        config = VARIANTS[variant](StackConfig())
+        rng = np.random.default_rng(3)
+        return sense(build_scene(spec, config), config, rng), rng.random()
+
+    labeled, next_draw_labeled = sensed("default")
+    assert hints == [] and labeled.segment_score is None
+
+    geometric, next_draw_geometric = sensed("geometric-segmentation")
+    assert len(hints) == 1 and next_draw_geometric == next_draw_labeled
+    score = geometric.segment_score
+    assert score.precision > 0.9 and score.recall > 0.7 and not score.merged
+    assert len(geometric.target_points) > 0
 
 
 def test_summary_counts_outcomes_and_oracle_runs():
