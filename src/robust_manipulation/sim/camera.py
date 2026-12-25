@@ -54,10 +54,11 @@ def camera_intrinsics(config: CameraConfig) -> CameraIntrinsics:
     )
 
 
-def add_edge_artifacts(
-    depth: np.ndarray, rng: np.random.Generator, config: CameraConfig
-) -> np.ndarray:
-    """Mixed pixels: some pixels beside a depth jump read a value between the two surfaces."""
+def _largest_neighbor_jump(depth: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per pixel, the largest depth change to a 4-neighbor and that neighbor's depth.
+
+    Pixels with no return (depth 0) on either side do not count as a jump.
+    """
     other_side = depth.copy()
     largest_jump = np.zeros_like(depth)
     for shift, axis in _NEIGHBOR_SHIFTS:
@@ -70,12 +71,32 @@ def add_edge_artifacts(
         bigger = jump > largest_jump
         largest_jump[bigger] = jump[bigger]
         other_side[bigger] = neighbor[bigger]
+    return largest_jump, other_side
 
+
+def add_edge_artifacts(
+    depth: np.ndarray, rng: np.random.Generator, config: CameraConfig
+) -> np.ndarray:
+    """Mixed pixels: some pixels beside a depth jump read a value between the two surfaces."""
+    largest_jump, other_side = _largest_neighbor_jump(depth)
     mixed = (largest_jump > config.edge_jump) & (
         rng.random(depth.shape) < config.edge_artifact_fraction
     )
     blend = rng.uniform(0.2, 0.8, depth.shape)
     return np.where(mixed, depth + blend * (other_side - depth), depth)
+
+
+def flying_pixel_mask(depth: np.ndarray, max_jump: float) -> np.ndarray:
+    """The driver's flying-pixel filter, as depth SDKs ship one: pixels whose depth
+    jumps by more than max_jump from a neighbor.
+
+    A mixed pixel lies between two surfaces, so it differs from both neighbors.
+    The filter also takes the true pixels on either side of each silhouette, a
+    band one or two pixels wide. Without it, mixed pixels land in the space behind
+    objects, where no later ray can clear them.
+    """
+    largest_jump, _ = _largest_neighbor_jump(depth)
+    return largest_jump > max_jump
 
 
 def add_noise(depth: np.ndarray, rng: np.random.Generator, config: CameraConfig) -> np.ndarray:
@@ -177,6 +198,10 @@ class DepthCamera:
         true_position, true_rotation = self.true_pose()
         position = true_position + error.translation
         rotation = error.rotation @ true_rotation
+
+        if self.config.flying_pixel_jump > 0:
+            # A filtered pixel carries no trusted depth, so like dropout it clears nothing.
+            depth = np.where(flying_pixel_mask(depth, self.config.flying_pixel_jump), 0.0, depth)
 
         removed = list(self.scene.robot_body_ids) + [int(i) for i in excluded_body_ids]
         on_removed_body = np.isin(body_ids, removed)

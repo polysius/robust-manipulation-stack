@@ -47,6 +47,10 @@ class CameraConfig:
     # Mixed pixels at depth edges: a share of pixels next to a depth jump take a value in between.
     edge_artifact_fraction: float = 0.3
     edge_jump: float = 0.03  # meters of depth change that count as an edge
+    # The driver's flying-pixel filter drops pixels whose depth jumps more than this
+    # from a neighbor; 0 turns it off. Neighbors on the table differ by a few
+    # millimeters even at grazing angles, mixed pixels by several centimeters.
+    flying_pixel_jump: float = 0.02
     # Camera pose error drawn once per trial (D4 red team): the largest real error for a fixed camera.
     extrinsic_position_sigma: float = 0.005
     extrinsic_rotation_sigma_degrees: float = 0.5
