@@ -4,6 +4,16 @@ Answers to the four open questions from the README. D1 and D2 decide how the occ
 
 Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed". The sampler study changed when D3's end-biased samples are drawn, which also awaits review.
 
+### Waiting on the owner
+
+What the evaluations settled, and what they leave for the owner to decide. Each item names the section with the evidence.
+
+- **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
+- **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
+- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It recovers 6 of the 15 beside scenes D2 gives up, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation").
+- **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged it raised beside-scene success from 42% to 62% with no collisions; in hidden scenes it lost 3 trials net, to the cameras' calibration mismatch ("A second view").
+- **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
+
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
 
 ## D1. The planner uses a thresholded three-state map. A risk-aware version waits for evidence
