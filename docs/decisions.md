@@ -207,6 +207,7 @@ The evaluation adds what the red team asked for:
 - **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took about 90 to 100 s and gave 65 parts, so it is an offline step, cached once per object.
 - **YCB mesh origins sit off-center**, about 8 cm on the soup can. Positions come from each geom's center of mass, not the body frame.
 - **The robot filter in simulation is perfect by default.** It uses the segmentation image, while D2 defines the filter from the joint state. `CameraConfig.joint_state_filter` filters from the joint state instead ("The robot filter from the joint state"). After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
+- **The target's points come from the segmentation image by default.** `SegmentationConfig.geometric` finds them from geometry instead ("Finding the target without labels").
 - **Attaching the object in the planner's collision model (D2) is project code.** MuJoCo's own attach builds models; it does not attach at runtime.
 - **MuJoCo 4.x is recent** (4.2.0 was published on 2026-12-16), so the version stays pinned.
 - **Licenses.** MuJoCo and the Menagerie Panda are Apache-2.0, `octomap-python` and OMPL are BSD-3-Clause, CoACD is MIT. YCB is reported as CC BY 4.0, which needs attribution; that is not confirmed here, which is one more reason the meshes are fetched, not committed.
@@ -566,6 +567,23 @@ The margin was first 4 cm. On seeds 300 to 339 that lost 2 of 120 trials without
 
 No image is taken while an object is held. A trial senses before its first grasp, and again only after the gripper opened on a failed one. With self-calibration on, the filter runs before the pose correction, so it still needs the wide margin. Filtering after the correction has not been built.
 
+## Finding the target without labels
+
+By default the pipeline takes the target's points from the simulator's labels. `SegmentationConfig.geometric` (commit 8d7afc8, off by default; the `geometric-segmentation` variants) finds them from geometry instead, as a real cell must. `segment_target_mask` drops the points within 5 mm of the believed table height, splits the rest into clusters 1 cm apart and takes the cluster nearest a hint. The hint stands for a click or a detector's box: the target's center of mass moved 2 cm in a random horizontal direction, drawn from its own stream so that no other draw changes. Each trial records the segment's precision and recall against the labels.
+
+On seeds 200 to 239 it halved success (`results/geometric-segmentation/`):
+
+| Scenes | Labels | Geometry | Gained and lost | Labels, with imperfections | Geometry, with imperfections | Gained and lost |
+|---|---|---|---|---|---|---|
+| beside (40) | 18 | 11 | 0 and 7 | 18 | 9 | 0 and 9 |
+| hidden (40) | 26 | 15 | 1 and 12 | 30 | 15 | 0 and 15 |
+| open (40) | 33 | 16 | 0 and 17 | 30 | 17 | 0 and 13 |
+| All (120) | 77 | 42 | 1 and 36 (p below 0.001) | 78 | 41 | 0 and 37 (p below 0.001) |
+
+The table causes nearly all of it. The camera's calibration error moves the table the stack believes in by more than the 5 mm it drops, so table points survive, join objects into one cluster, and the target's cluster takes in the table. That happened in 52 of the 120 trials (56 with imperfections), and every one of them ended without a grasp, where the labels succeeded in 35. In the other 68 the segment is clean, with precision 0.99 or above, and geometry succeeds as often as the labels, 42 times each (41 against 43 with imperfections). No cluster held another object without the table, and no run had a collision or a false-free plan, so no merged cluster reached the planner through D2's grasp exception. On the beside seeds 200 to 219, hints of 0, 2 and 4 cm gave the same 5 successes, since the table decides those trials.
+
+With self-calibration first (`geometric-segmentation-self-calibrated`, defined in `hint_sweep.py` in the same folder), the table never entered a cluster, and geometry succeeds in 84 against the labels' 86 (1 gained, 3 lost, p 0.63). Segmenting from geometry therefore needs a table the camera agrees with: a corrected camera, or a table found in the cloud itself.
+
 ## Regrasping after a failed grasp
 
 The reframe lists closed-loop execution as a gap. With `RegraspConfig.max_attempts` above one (commit af0b81c, the `regrasp` variant allows 3, off by default), the robot reads its finger opening after closing and after the lift. At 2 mm or less the fingers hold nothing: closed on air they meet. On a failure it opens the gripper, plans its way back to the start configuration on the transit grid, looks again with the same calibration error and fresh pixel noise, and plans a grasp that is not within 2 cm and 20° of one that failed. If it finds no way back, it stops rather than retrace down beside an object it may have knocked over.
@@ -603,6 +621,9 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | The same on seeds 200 to 239: 83 against 78, 14 and 9 | `robust-selfcal/heldout-200.jsonl`, `realism/realistic.jsonl` | the same |
 | Both sets: 33 and 14, p 0.008; against the old fit, 21 and 9 (`--baseline self-calibrated-realistic`) | the three files above | the same |
 | Weighted self-calibration in a perfect cell, both sets: 163 against 143, 30 and 10 | `robust-selfcal/heldout-300.jsonl`, `robust-selfcal/heldout-200.jsonl`, `heldout-selfcal/heldout-200.jsonl` | `default`, `self-calibrated-robust` |
+| Geometric segmentation: 42 against 77, 1 gained, 36 lost | `heldout-selfcal/heldout-200.jsonl`, `geometric-segmentation/geometric-200.jsonl` | `default`, `geometric-segmentation` |
+| The same with realistic imperfections: 41 against 78, 0 and 37 | `realism/realistic.jsonl`, `geometric-segmentation/geometric-realistic-200.jsonl` | `default-realistic`, `geometric-segmentation-realistic` |
+| Geometric segmentation after self-calibration: 84 against 86, 1 and 3 | `heldout-selfcal/heldout-200.jsonl`, `geometric-segmentation/geometric-selfcal-200.jsonl` | `self-calibrated`, `geometric-segmentation-self-calibrated` |
 | Joint-state robot filter at 5 cm: 66 against 66 and 64 against 64, nothing gained or lost | `joint-filter/baselines-300.jsonl`, `joint-filter/margin50-300.jsonl` (the 4 cm runs are in `margin40-and-baselines-300.jsonl`) | `default`, `joint-state-filter`; `default-realistic`, `joint-state-filter-realistic` |
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
