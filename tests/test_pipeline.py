@@ -1,10 +1,15 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from robust_manipulation import pipeline
 from robust_manipulation.config import StackConfig
+from robust_manipulation.data import CameraIntrinsics, VoxelState
 from robust_manipulation.evaluation.run import VARIANTS, format_summary, summarize
-from robust_manipulation.pipeline import run_trial, sense
+from robust_manipulation.mapping import CameraFrustum, FrustumUnion, OccupancyMap
+from robust_manipulation.pipeline import DROP_OFF, Perception, build_grids, run_trial, sense
+from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.robot_model import PandaModel
 from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
 
@@ -127,3 +132,52 @@ def test_summary_of_the_map_measurements_skips_trials_without_them():
     assert (row["blocked_by_unknown"], row["unknown_checks"]) == (1, 1)
     assert (row["early_touches"], row["executed"]) == (1, 1)
     assert "80%" in format_summary([row])
+
+
+def _perception_unknown_below(height: float, config: StackConfig) -> Perception:
+    """A map that is free above `height` and unknown below it, all in the camera's view."""
+    voxels = OccupancyMap(config.map, config.workspace).to_voxel_grid()
+    heights = voxels.origin[2] + (np.arange(voxels.shape[2]) + 0.5) * voxels.resolution
+    voxels.states[:] = np.where(heights < height, VoxelState.UNKNOWN, VoxelState.FREE)
+
+    # Looks straight down, wide enough to see the whole table.
+    intrinsics = CameraIntrinsics(width=640, height=640, fx=320.0, fy=320.0, cx=320.0, cy=320.0)
+    camera = CameraFrustum(intrinsics, np.array([0.5, 0.0, 1.5]), np.eye(3), max_range=5.0)
+    # A target far from the grasp under test, so that its shadow plays no part.
+    target = np.array([[0.4, 0.4, 0.02]])
+    return Perception([], voxels, 0, target, target, FrustumUnion((camera,)), [target])
+
+
+@pytest.mark.sim
+def test_fingers_in_unknown_loosens_only_the_fingers_and_only_for_the_approach():
+    robot = PandaModel()
+    loosened = VARIANTS["fingers-in-unknown"](StackConfig())
+    default = StackConfig()
+    grasp_position = np.array([0.55, 0.0, 0.10])
+    top_down = np.diag([1.0, -1.0, -1.0])
+    q_grasp = robot.solve_ik(grasp_position, top_down, DROP_OFF)
+
+    def grids(unknown_below, config):
+        return build_grids(_perception_unknown_below(unknown_below, config), config, robot, DROP_OFF)
+
+    def valid(grid):
+        checker = GridChecker(robot, grid, default.map.link_padding, edge_step=0.03, setup_name="test")
+        return checker.is_valid(q_grasp)
+
+    # Unknown space around the fingers that stays short of the palm.
+    around_fingers = grasp_position[2]
+    on = grids(around_fingers, loosened)
+    assert valid(on.approach)
+    np.testing.assert_array_equal(on.approach.blocked, on.grasp.blocked)  # hand and arm
+    assert not valid(on.transit)
+    assert not valid(on.grasp)  # transfer keeps D2's rule
+
+    # Unknown space that reaches past the palm: the hand is still kept out of it.
+    around_palm = grasp_position[2] + robot.palm_clearance + 0.02
+    assert not valid(grids(around_palm, loosened).approach)
+
+    off = grids(around_fingers, default)
+    assert off.approach is off.grasp
+    assert not valid(off.approach)
+    np.testing.assert_array_equal(on.transit.finger_blocked, off.transit.finger_blocked)
+    np.testing.assert_array_equal(on.grasp.finger_blocked, off.grasp.finger_blocked)

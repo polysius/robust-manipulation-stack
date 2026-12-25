@@ -32,6 +32,7 @@ from robust_manipulation.data import (
     GraspCandidate,
     SensorFrame,
     VoxelGrid,
+    VoxelState,
 )
 from robust_manipulation.evaluation.oracle import GroundTruthChecker, path_collides
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
@@ -118,7 +119,9 @@ class Perception:
 @dataclass
 class Grids:
     transit: CollisionGrid  # moving between places: every link blocked by everything blocked
-    grasp: CollisionGrid  # approach, closing, lift and transfer: fingers may enter the target
+    grasp: CollisionGrid  # transfer: fingers and held object may enter the target's region
+    # Approach, closing and lift. This is `grasp`, unless the fingers may enter unknown space.
+    approach: CollisionGrid
     target_region: np.ndarray  # (nx, ny, nz) bool, the target's voxels plus its shadow
 
 
@@ -168,7 +171,7 @@ def run_trial(
     with _timed(timings, "collision_grids"):
         grids = build_grids(perception, config, robot, q_start)
     transit_checker = _grid_checker(robot, grids.transit, config, "transit")
-    approach_checker = _grid_checker(robot, grids.grasp, config, "approach")
+    approach_checker = _grid_checker(robot, grids.approach, config, "approach")
 
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
@@ -320,7 +323,12 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
             revision=perception.revision,
         )
 
-    return Grids(transit=grid(None), grasp=grid(target_region), target_region=target_region)
+    grasp = grid(target_region)
+    approach = grasp
+    if config.map.fingers_enter_unknown:
+        # The lift is included: it starts where the approach ends, fingers in unknown space.
+        approach = grid(target_region | (voxels.states == VoxelState.UNKNOWN))
+    return Grids(transit=grid(None), grasp=grasp, approach=approach, target_region=target_region)
 
 
 def _target_shadow(perception: Perception, config: StackConfig) -> np.ndarray:
@@ -369,7 +377,7 @@ def succeeds_with_unknown_free(
     free_config = replace(config, map=replace(config.map, unknown_policy="free"))
     grids = build_grids(perception, free_config, robot, q_start)
     transit_checker = _grid_checker(robot, grids.transit, free_config, "transit")
-    approach_checker = _grid_checker(robot, grids.grasp, free_config, "approach")
+    approach_checker = _grid_checker(robot, grids.approach, free_config, "approach")
     reachable = reachable_grasps(
         ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
     )

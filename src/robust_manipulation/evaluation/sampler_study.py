@@ -134,7 +134,7 @@ def prepare_problem(job: Job, config: StackConfig, robot: PandaModel) -> Problem
     q_start = perception.frames[-1].arm_qpos
     grids = build_grids(perception, config, robot, q_start)
     transit = _grid_checker(robot, grids.transit, config, "transit")
-    approach = _grid_checker(robot, grids.grasp, config, "approach")
+    approach = _grid_checker(robot, grids.approach, config, "approach")
 
     grasp_config = grasp_config_for(robot, config)
     candidates = generate_candidates(

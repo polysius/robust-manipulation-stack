@@ -63,6 +63,7 @@ VARIANTS = {
     "sampler-cell": _with_planner(sampler="cell"),
     "sampler-halton": _with_planner(sampler="halton"),
     "two-views": _with_camera(extra_views=(SECOND_VIEW,)),
+    "fingers-in-unknown": _with_map(fingers_enter_unknown=True),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

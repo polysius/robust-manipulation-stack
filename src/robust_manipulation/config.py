@@ -81,6 +81,10 @@ class MapConfig:
     robot_filter: bool = True  # D2 rule: free the robot's padded body at the start state
     cell_model: bool = True  # D2 rule: static cell model, out-of-view space free
     grasp_exception: bool = True  # D2 exception: fingers may enter the target's shadow
+    # A loosening of D2 under evaluation: during approach, closing and lift the fingers
+    # (not the hand or arm) may enter any unknown voxel. Part of the grasp exception,
+    # so it does nothing with that switched off.
+    fingers_enter_unknown: bool = False
     link_padding: float = 0.01  # D1: meters added to every collision sphere
 
 
