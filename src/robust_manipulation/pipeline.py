@@ -445,7 +445,9 @@ def _segment_views(
         points = np.vstack([frame.points for frame in captured])
         labels = np.concatenate([frame.point_body_ids for frame in captured])
         if config.segmentation.geometric:
-            mask = segment_target_mask(points, _table_top(config), hint)
+            mask = segment_target_mask(
+                points, _table_top(config), hint, fit_plane=config.segmentation.fit_table_plane
+            )
         else:
             # Ground-truth labels stand in for perception here (the sim-only segmenter).
             mask = labels == scene.target_body_id
