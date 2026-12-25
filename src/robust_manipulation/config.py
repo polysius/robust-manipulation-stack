@@ -64,8 +64,9 @@ class CameraConfig:
     # does it. Off, the simulator's segmentation image says which pixels are the robot.
     joint_state_filter: bool = False
     # Points this close to the model's hulls count as robot. It has to cover the
-    # camera's pose error, which is far larger than the depth noise or encoder error.
-    joint_state_filter_margin: float = 0.04
+    # camera's pose error, which is far larger than the depth noise or encoder error
+    # (docs/decisions.md, "The robot filter from the joint state").
+    joint_state_filter_margin: float = 0.05
     # One (position, target) pair per additional fixed camera.
     extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
 
