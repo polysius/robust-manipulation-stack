@@ -51,6 +51,25 @@ def _with_camera(**changes):
     return lambda config: replace(config, camera=replace(config.camera, **changes))
 
 
+# How far a real cell may be from the simulated one (ImperfectionConfig). All four
+# sizes are judgment calls. Encoders half to one milliradian off are about a
+# millimeter at the hand, which assumes a calibrated arm. A depth scale off by a few
+# tenths of a percent is 2 to 5 mm at 1 m; a real D400 may be worse.
+ENCODER_ERROR = {"encoder_offset": (0.0005, 0.001)}
+MODEL_MISMATCH = {"hull_scale_error": (0.01, 0.02), "hull_offset": (0.001, 0.002)}
+TABLE_ERROR = {"table_height_error": (0.002, 0.003), "table_tilt_degrees": 0.2}
+DEPTH_BIAS = {"depth_scale_error": (0.002, 0.005)}
+REALISTIC = ENCODER_ERROR | MODEL_MISMATCH | TABLE_ERROR | DEPTH_BIAS
+
+
+def _with_imperfections(imperfections: dict, self_calibrate: bool):
+    def change(config):
+        config = replace(config, imperfections=replace(config.imperfections, **imperfections))
+        return replace(config, camera=replace(config.camera, self_calibrate=self_calibrate))
+
+    return change
+
+
 # A second camera on a post at the robot's right, looking across the table at
 # what the first camera looks at. It sees into the shadows behind objects, and it
 # is out of the arm's way: 1.1 m to the side, past the table's edge at 0.6 m.
@@ -74,6 +93,15 @@ VARIANTS = {
     "grasp-centroid": _with_grasp(strategy="centroid"),
     "grasp-unranked": _with_grasp(strategy="unranked"),
     "regrasp": lambda config: replace(config, regrasp=replace(config.regrasp, max_attempts=3)),
+    "default-realistic": _with_imperfections(REALISTIC, self_calibrate=False),
+    "self-calibrated-realistic": _with_imperfections(REALISTIC, self_calibrate=True),
+    "default-encoder-error": _with_imperfections(ENCODER_ERROR, self_calibrate=False),
+    "default-table-error": _with_imperfections(TABLE_ERROR, self_calibrate=False),
+    "default-depth-bias": _with_imperfections(DEPTH_BIAS, self_calibrate=False),
+    "self-calibrated-encoder-error": _with_imperfections(ENCODER_ERROR, self_calibrate=True),
+    "self-calibrated-model-mismatch": _with_imperfections(MODEL_MISMATCH, self_calibrate=True),
+    "self-calibrated-table-error": _with_imperfections(TABLE_ERROR, self_calibrate=True),
+    "self-calibrated-depth-bias": _with_imperfections(DEPTH_BIAS, self_calibrate=True),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

@@ -133,6 +133,7 @@ class DepthCamera:
         self.scene = scene
         self.config = camera_config or scene.config.camera.views()[view]
         self._camera_id = scene.model.camera(camera_name(view)).id
+        self._view = view
         self.intrinsics = camera_intrinsics(self.config)
         self._renderer = mujoco.Renderer(scene.model, self.config.height, self.config.width)
         self._options = mujoco.MjvOption()
@@ -194,7 +195,9 @@ class DepthCamera:
         """
         error = extrinsic_error or no_extrinsic_error()
         clean_depth, body_ids = self.render()
-        depth = add_noise(clean_depth, rng, self.config)
+        # A biased sensor reads every surface a little long or short, before its noise.
+        biased_depth = clean_depth * np.float32(self.scene.imperfections.depth_scale(self._view))
+        depth = add_noise(biased_depth, rng, self.config)
 
         true_position, true_rotation = self.true_pose()
         position = true_position + error.translation
@@ -221,7 +224,7 @@ class DepthCamera:
             camera_rotation=rotation,
             points=back_project(depth, self.intrinsics, position, rotation, keep),
             point_body_ids=body_ids[keep].astype(np.int32),
-            arm_qpos=self.scene.arm_qpos,
+            arm_qpos=self.scene.reported_arm_qpos,
             free_ray_endpoints=np.vstack([removed_endpoints, empty_endpoints]),
         )
 

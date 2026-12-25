@@ -64,6 +64,7 @@ from robust_manipulation.regrasp import detect_failed_grasp, return_to_start, sk
 from robust_manipulation.sim.camera import DepthCamera, draw_extrinsic_error
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.ground_truth import GroundTruth
+from robust_manipulation.sim.imperfections import imperfection_stream
 from robust_manipulation.sim.scene import SceneSpec, build_scene
 
 # Meters the TCP rises straight up after closing: enough to lift the held object
@@ -164,7 +165,7 @@ def run_trial(
     """Run one trial on a fresh scene. `robot` is reused across trials because
     fitting its collision spheres takes a few seconds."""
     timings: dict[str, float] = {}
-    scene = build_scene(spec, config)
+    scene = build_scene(spec, config, imperfection_stream(rng))
     # Built while the objects rest, so the lift is measured from here.
     executor = Executor(scene)
     ground_truth = GroundTruth(scene)

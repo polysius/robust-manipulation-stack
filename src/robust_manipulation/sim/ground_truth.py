@@ -44,10 +44,12 @@ class GroundTruth:
         """Whether the arm at q_arm penetrates anything that is neither robot nor allowed.
 
         Fingers keep their current opening. Robot self-collision is not counted.
+        `q_arm` is a command as the planner writes it, in the angles the encoders
+        read, so the joints are checked where that command puts them.
         """
         model, data = self.scene.model, self._data
         data.qpos[:] = self.scene.data.qpos
-        data.qpos[self._arm_addresses] = q_arm
+        data.qpos[self._arm_addresses] = q_arm - self.scene.imperfections.encoder_offset
         mujoco.mj_kinematics(model, data)
         mujoco.mj_collision(model, data)
 

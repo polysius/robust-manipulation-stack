@@ -143,6 +143,27 @@ class RegraspConfig:
 
 
 @dataclass
+class ImperfectionConfig:
+    """For evaluation: ways a real cell differs from what the stack believes about it.
+
+    Each is off at zero. A (low, high) pair bounds the size of an error whose sign
+    or direction is random; the values are drawn once per trial and held.
+    """
+
+    # Radians each joint's encoder reads off the true angle.
+    encoder_offset: tuple[float, float] = (0.0, 0.0)
+    # How far the robot model that self-calibration matches is from the robot the
+    # camera sees: each link hull is scaled about its center and shifted.
+    hull_scale_error: tuple[float, float] = (0.0, 0.0)  # share of the hull's size
+    hull_offset: tuple[float, float] = (0.0, 0.0)  # meters
+    # The true table against the believed one, whose top is at z = 0.
+    table_height_error: tuple[float, float] = (0.0, 0.0)  # meters
+    table_tilt_degrees: float = 0.0  # about a random horizontal line through its middle
+    # Share of the true depth that every depth reading is long or short by.
+    depth_scale_error: tuple[float, float] = (0.0, 0.0)
+
+
+@dataclass
 class StackConfig:
     workspace: WorkspaceConfig = field(default_factory=WorkspaceConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
@@ -150,3 +171,4 @@ class StackConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
+    imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)

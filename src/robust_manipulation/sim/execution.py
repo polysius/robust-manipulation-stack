@@ -87,7 +87,7 @@ class Executor:
         data, dt = self.scene.data, self.scene.model.opt.timestep
         start_time = data.time
         contacts: dict[tuple[int, int], Contact] = {}
-        command = data.ctrl[self._arm_actuators].copy()
+        command = self._arm_command()
         guarded = finger_force_limit is not None
         speed = _GUARDED_JOINT_SPEED if guarded or slow else self.max_joint_speed
         for waypoint in np.atleast_2d(np.asarray(path, dtype=float)):
@@ -96,7 +96,7 @@ class Executor:
             velocity = delta / (steps * dt)
             for i in range(1, steps + 1):
                 reference = command + delta * i / steps
-                data.ctrl[self._arm_actuators] = reference + self._servo_lag * velocity
+                self._set_arm_command(reference + self._servo_lag * velocity)
                 self._step(contacts)
                 if finger_force_limit is not None:
                     stopped_by = self._fingers_pressing(finger_force_limit)
@@ -104,7 +104,7 @@ class Executor:
                         return self._stop(contacts, start_time, stopped_by)
             command = waypoint
 
-        data.ctrl[self._arm_actuators] = command
+        self._set_arm_command(command)
         for _ in range(int(_SETTLE_LIMIT / dt)):
             if self._arm_error(command) < _GOAL_TOLERANCE:
                 break
@@ -115,10 +115,18 @@ class Executor:
         self, contacts: dict[tuple[int, int], Contact], start_time: float, stopped_by: frozenset[str]
     ) -> ExecutionResult:
         """Hold the arm where it is, cutting a motion short."""
-        self.scene.data.ctrl[self._arm_actuators] = self.scene.arm_qpos
+        self._set_arm_command(self.scene.reported_arm_qpos)
         result = self._result(contacts, start_time, reached=False)
         result.stopped_by = stopped_by
         return result
+
+    # A real arm's servos close their loop on the encoders, so a command is in the
+    # joint angles they read, and the joints end up off from it by their error.
+    def _arm_command(self) -> np.ndarray:
+        return self.scene.data.ctrl[self._arm_actuators] + self.scene.imperfections.encoder_offset
+
+    def _set_arm_command(self, q: np.ndarray) -> None:
+        self.scene.data.ctrl[self._arm_actuators] = q - self.scene.imperfections.encoder_offset
 
     def _fingers_pressing(self, force_limit: float) -> frozenset[str]:
         """Names of the fingers pushing on something with more than `force_limit` newtons."""
@@ -208,7 +216,7 @@ class Executor:
         data.eq_active[self._weld_id] = 1
 
     def _arm_error(self, command: np.ndarray) -> float:
-        return float(np.abs(self.scene.arm_qpos - command).max())
+        return float(np.abs(self.scene.reported_arm_qpos - command).max())
 
     def _result(
         self, contacts: dict[tuple[int, int], Contact], start_time: float, reached: bool
@@ -221,7 +229,7 @@ class Executor:
             touched_target=any(c.other_body_id == target for c in found),
             contacts=found,
             reached=reached,
-            final_arm_qpos=self.scene.arm_qpos,
+            final_arm_qpos=self.scene.reported_arm_qpos,
             finger_opening=float(self.scene.data.qpos[fingers].sum()),
             duration=float(self.scene.data.time - start_time),
         )
