@@ -1,7 +1,8 @@
 """One pick-and-place trial: sense, map, grasp, plan, act, and score the result.
 
 The steps follow docs/decisions.md:
-- sense with a fixed camera for a fixed number of frames and build the map (D1, D4);
+- sense with a fixed camera (or, as a variant, several) for a fixed number of
+  frames each and build the map (D1, D4);
 - turn the map into collision grids under D2's rules: one for moving between
   places, one for the grasp, where the fingers may enter the target's voxels
   and occlusion shadow;
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from robust_manipulation.config import GraspConfig, StackConfig
+from robust_manipulation.config import CameraConfig, GraspConfig, StackConfig
 from robust_manipulation.data import (
     CollisionGrid,
     ConfigurationChecker,
@@ -39,6 +40,7 @@ from robust_manipulation.grasping.scoring import rank_candidates
 from robust_manipulation.grasping.segmentation import target_points_from_labels
 from robust_manipulation.mapping import (
     CameraFrustum,
+    FrustumUnion,
     OccupancyMap,
     build_collision_grid,
     clamp_shares,
@@ -92,14 +94,20 @@ class TrialResult:
 
 @dataclass
 class Perception:
-    """What the camera and the map produced."""
+    """What the cameras and the map produced."""
 
-    frames: list[SensorFrame]
+    frames: list[SensorFrame]  # every camera's frames, the primary camera's first
     voxels: VoxelGrid
     revision: int
     target_points: np.ndarray  # the target's surface, with flying pixels filtered out
     target_hits: np.ndarray  # every point labeled as the target, flying pixels included
-    frustum: CameraFrustum
+    frustum: FrustumUnion  # one per camera, the primary camera's first
+    view_target_points: list[np.ndarray]  # target_points split by the camera that saw them
+
+    @property
+    def camera_positions(self) -> np.ndarray:
+        """(V, 3), where each camera is believed to be."""
+        return np.array([frustum.position for frustum in self.frustum.frustums])
 
 
 @dataclass
@@ -159,7 +167,7 @@ def run_trial(
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
         candidates = generate_candidates(
-            perception.target_points, grasp_config, perception.frames[-1].camera_position
+            perception.target_points, grasp_config, perception.camera_positions
         )
         ranked = rank_candidates(candidates, perception.target_points, rng, config=grasp_config)
         # Only the first few are planned, so the filter stops there instead of
@@ -226,11 +234,18 @@ def grasp_config_for(robot: PandaModel, config: StackConfig) -> GraspConfig:
 
 
 def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
-    """Capture the configured number of frames with one calibration error and build the map."""
+    """Capture the configured number of frames from every camera and build the map."""
     occupancy = OccupancyMap(config.map, config.workspace)
-    error = draw_extrinsic_error(rng, config.camera)
-    with DepthCamera(scene, config.camera) as camera:
-        frames = [camera.capture(rng, error) for _ in range(config.camera.frames)]
+    views = config.camera.views()
+    # Extra cameras draw from child streams, which leave `rng` itself untouched.
+    # Adding a camera therefore changes neither the primary camera's images nor
+    # the trial's later draws, so variants compare like with like.
+    view_rngs = [rng, *rng.spawn(len(views) - 1)]
+    view_frames = [
+        _capture_view(scene, view_config, view, view_rng)
+        for view, (view_config, view_rng) in enumerate(zip(views, view_rngs))
+    ]
+    frames = [frame for captured in view_frames for frame in captured]
     for frame in frames:
         occupancy.insert(frame, max_range=config.camera.max_range)
 
@@ -239,11 +254,36 @@ def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
     # segmenter's cluster would. They are filtered out of the surface the grasps
     # are built on, but the map marked their voxels too, so the target's region
     # must still cover them.
-    target_hits = np.vstack([target_points_from_labels(f, scene.target_body_id) for f in frames])
-    target_points = remove_statistical_outliers(target_hits)
-    last = frames[-1]
-    frustum = CameraFrustum(last.intrinsics, last.camera_position, last.camera_rotation, config.camera.max_range)
-    return Perception(frames, occupancy.to_voxel_grid(), occupancy.revision, target_points, target_hits, frustum)
+    view_hits = [
+        np.vstack([target_points_from_labels(f, scene.target_body_id) for f in captured])
+        for captured in view_frames
+    ]
+    view_target_points = [remove_statistical_outliers(hits) for hits in view_hits]
+    frustums = tuple(_frustum_of(captured[-1], config) for captured in view_frames)
+    return Perception(
+        frames,
+        occupancy.to_voxel_grid(),
+        occupancy.revision,
+        np.vstack(view_target_points),
+        np.vstack(view_hits),
+        FrustumUnion(frustums),
+        view_target_points,
+    )
+
+
+def _capture_view(
+    scene, view_config: CameraConfig, view: int, rng: np.random.Generator
+) -> list[SensorFrame]:
+    """One camera's frames, all with the same calibration error."""
+    error = draw_extrinsic_error(rng, view_config)
+    with DepthCamera(scene, view_config, view) as camera:
+        return [camera.capture(rng, error) for _ in range(view_config.frames)]
+
+
+def _frustum_of(frame: SensorFrame, config: StackConfig) -> CameraFrustum:
+    return CameraFrustum(
+        frame.intrinsics, frame.camera_position, frame.camera_rotation, config.camera.max_range
+    )
 
 
 def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, q_start: np.ndarray) -> Grids:
@@ -251,9 +291,7 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
     voxels = perception.voxels
     start_body = _start_body(robot, config, q_start)
 
-    shadow = target_shadow_mask(
-        voxels, perception.target_points, perception.frames[-1].camera_position, config.grasp.max_opening
-    )
+    shadow = _target_shadow(perception, config)
     target_region = transfer_free_mask(voxels, perception.target_hits, shadow)
 
     def grid(finger_free_mask):
@@ -268,6 +306,21 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
         )
 
     return Grids(transit=grid(None), grasp=grid(target_region), target_region=target_region)
+
+
+def _target_shadow(perception: Perception, config: StackConfig) -> np.ndarray:
+    """The unknown voxels behind the target as seen from any of the cameras.
+
+    This is still D2's "target's own shadow": each camera adds only the voxels
+    behind the target's points along its own rays, up to the gripper's opening,
+    and only voxels that no camera observed stay unknown. The bound is per ray,
+    though, so a camera looking past the target at a neighbor that no camera has
+    seen frees the near part of that neighbor for the fingers.
+    """
+    shadow = np.zeros(perception.voxels.shape, dtype=bool)
+    for frustum, points in zip(perception.frustum.frustums, perception.view_target_points):
+        shadow |= target_shadow_mask(perception.voxels, points, frustum.position, config.grasp.max_opening)
+    return shadow
 
 
 def needs_grasp_exception(transit: GridChecker, grasp: GridChecker, q_grasp: np.ndarray) -> bool:

@@ -43,8 +43,17 @@ def _with_planner(**changes):
     return lambda config: replace(config, planner=replace(config.planner, **changes))
 
 
-# Named changes to the default configuration: D2's policy, D1's threshold sweep
-# and D3's samplers.
+def _with_camera(**changes):
+    return lambda config: replace(config, camera=replace(config.camera, **changes))
+
+
+# A second camera on a post at the robot's right, looking across the table at
+# what the first camera looks at. It sees into the shadows behind objects, and it
+# is out of the arm's way: 1.1 m to the side, past the table's edge at 0.6 m.
+SECOND_VIEW = ((0.55, -1.10, 0.80), (0.50, 0.0, 0.0))
+
+# Named changes to the default configuration: D2's policy, D1's threshold sweep,
+# D3's samplers and the second view D2 asks for.
 VARIANTS = {
     "default": lambda config: config,
     "unknown-free": _with_map(unknown_policy="free"),
@@ -53,6 +62,7 @@ VARIANTS = {
     "threshold-0.7": _with_map(occupancy_threshold=0.7),
     "sampler-cell": _with_planner(sampler="cell"),
     "sampler-halton": _with_planner(sampler="halton"),
+    "two-views": _with_camera(extra_views=(SECOND_VIEW,)),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a

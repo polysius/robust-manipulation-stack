@@ -133,7 +133,7 @@ def prepare_problem(job: Job, config: StackConfig, robot: PandaModel) -> Problem
 
     grasp_config = grasp_config_for(robot, config)
     candidates = generate_candidates(
-        perception.target_points, grasp_config, perception.frames[-1].camera_position
+        perception.target_points, grasp_config, perception.camera_positions
     )
     ranked = rank_candidates(candidates, perception.target_points, rng, config=grasp_config)
     reachable = reachable_grasps(

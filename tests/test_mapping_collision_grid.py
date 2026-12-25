@@ -7,6 +7,7 @@ from robust_manipulation.config import MapConfig, WorkspaceConfig
 from robust_manipulation.data import CameraIntrinsics, VoxelGrid, VoxelState
 from robust_manipulation.mapping import (
     CameraFrustum,
+    FrustumUnion,
     build_collision_grid,
     count_freed_voxels,
     target_shadow_mask,
@@ -34,6 +35,13 @@ def make_frustum(max_range=5.0):
     return CameraFrustum(intrinsics, np.array([1.4, 0.2, 0.15]), rotation, max_range)
 
 
+def make_side_frustum():
+    """A second camera at y = 1.4 looking along world -y, across the first one's view."""
+    intrinsics = CameraIntrinsics(width=100, height=100, fx=600.0, fy=600.0, cx=50.0, cy=50.0)
+    rotation = np.array([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+    return CameraFrustum(intrinsics, np.array([0.2, 1.4, 0.15]), rotation, max_range=5.0)
+
+
 def build(voxels, config=MapConfig(), **kwargs):
     return build_collision_grid(voxels, config, WORKSPACE, make_frustum(), **kwargs)
 
@@ -53,6 +61,31 @@ def test_frustum_contains_only_what_projects_into_the_image_within_range():
     )
     assert make_frustum().contains(points).tolist() == [True, False, False, False]
     assert not make_frustum(max_range=1.0).contains(points).any()
+
+
+def test_frustum_union_contains_what_only_the_second_camera_sees():
+    beside_first_view = np.array([[0.2, 0.5, 0.15]])
+    nobody_sees = np.array([[0.6, 0.5, 0.45]])
+    union = FrustumUnion((make_frustum(), make_side_frustum()))
+
+    assert not make_frustum().contains(beside_first_view)[0]
+    assert union.contains(beside_first_view)[0]
+    assert not union.contains(nobody_sees)[0]
+
+
+def test_the_out_of_view_rule_frees_nothing_that_either_camera_sees():
+    voxels = make_voxels(VoxelState.UNKNOWN)
+    cameras = (make_frustum(), make_side_frustum())
+
+    def grid_with(frustum):
+        return build_collision_grid(voxels, MapConfig(), WORKSPACE, frustum)
+
+    blocked = grid_with(FrustumUnion(cameras)).blocked
+
+    for camera in cameras:
+        assert np.all(blocked[grid_with(camera).blocked])
+    # The second view does add something: space the first camera alone would free.
+    assert np.any(blocked & ~grid_with(cameras[0]).blocked)
 
 
 def test_occupied_voxels_block():

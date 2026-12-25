@@ -9,6 +9,10 @@ extent, the cloud is thickened away from the camera by HIDDEN_DEPTH_PADDING.
 Widths measured along the view direction come out larger, which makes the
 generator prefer closing across extents it has seen.
 
+With several cameras, the padding follows the average of their viewing
+directions. It shrinks as the views spread apart, because one camera then sees
+the sides another cannot, and vanishes for two cameras facing each other.
+
 The hand is shallow (about 2 cm from the fingertips' grip point to the palm), so
 every base orientation is also tried as deep as the palm allows.
 """
@@ -74,15 +78,19 @@ def principal_frame(points: np.ndarray, downsample_voxel: float) -> PrincipalFra
 
 
 def generate_candidates(
-    points: np.ndarray, config: GraspConfig, camera_position: np.ndarray | None = None
+    points: np.ndarray, config: GraspConfig, camera_positions: np.ndarray | None = None
 ) -> list[GraspCandidate]:
-    """Unscored top-down and side grasps on the object, which rests on the table at z = 0."""
+    """Unscored top-down and side grasps on the object, which rests on the table at z = 0.
+
+    `camera_positions` is where the points were seen from: (3,) for one camera,
+    (V, 3) for several.
+    """
     if len(points) < 3:
         return []
-    if camera_position is None:
-        camera_position = CameraConfig().position
+    if camera_positions is None:
+        camera_positions = CameraConfig().position
     cloud = _thicken_hidden_side(
-        voxel_downsample(points, config.downsample_voxel), np.asarray(camera_position)
+        voxel_downsample(points, config.downsample_voxel), np.atleast_2d(camera_positions)
     )
     _, top = robust_bounds(cloud[:, 2])
 
@@ -126,12 +134,12 @@ def _side_heights(top: float) -> list[float]:
     return [height for height in heights if height <= top - SHALLOWEST_INSERTION]
 
 
-def _thicken_hidden_side(cloud: np.ndarray, camera_position: np.ndarray) -> np.ndarray:
-    """Add a copy of the cloud shifted horizontally away from the camera."""
-    away = cloud.mean(axis=0) - camera_position
-    away[2] = 0.0
-    away /= max(np.linalg.norm(away), 1e-9)
-    return np.vstack([cloud, cloud + HIDDEN_DEPTH_PADDING * away])
+def _thicken_hidden_side(cloud: np.ndarray, camera_positions: np.ndarray) -> np.ndarray:
+    """Add a copy of the cloud shifted horizontally away from the cameras (V, 3)."""
+    away = cloud.mean(axis=0) - camera_positions  # one row per camera
+    away[:, 2] = 0.0
+    away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
+    return np.vstack([cloud, cloud + HIDDEN_DEPTH_PADDING * away.mean(axis=0)])
 
 
 def _horizontal_axis_pairs(

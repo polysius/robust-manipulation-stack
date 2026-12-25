@@ -45,11 +45,25 @@ class CameraFrustum:
         return in_front & in_columns & in_rows & in_range
 
 
+@dataclass(frozen=True)
+class FrustumUnion:
+    """What several fixed cameras can see between them, ignoring occlusion.
+
+    D2's out-of-view rule must free only space that no camera can see.
+    """
+
+    frustums: tuple[CameraFrustum, ...]
+
+    def contains(self, points: np.ndarray) -> np.ndarray:
+        """Boolean mask (N,) of world points inside at least one camera's frustum."""
+        return np.any([frustum.contains(points) for frustum in self.frustums], axis=0)
+
+
 def build_collision_grid(
     voxels: VoxelGrid,
     map_config: MapConfig,
     workspace_config: WorkspaceConfig,
-    camera_frustum: CameraFrustum,
+    camera_frustum: CameraFrustum | FrustumUnion,
     robot_free_spheres: tuple[np.ndarray, np.ndarray] | None = None,
     finger_free_mask: np.ndarray | None = None,
     revision: int = 0,
@@ -132,7 +146,7 @@ def count_freed_voxels(
     voxels: VoxelGrid,
     map_config: MapConfig,
     workspace_config: WorkspaceConfig,
-    camera_frustum: CameraFrustum,
+    camera_frustum: CameraFrustum | FrustumUnion,
     robot_free_spheres: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict[str, int]:
     """How many voxels each of D2's rules frees in `build_collision_grid`.
@@ -162,7 +176,7 @@ def _blocking_unknown(
     voxels: VoxelGrid,
     map_config: MapConfig,
     workspace_config: WorkspaceConfig,
-    camera_frustum: CameraFrustum,
+    camera_frustum: CameraFrustum | FrustumUnion,
 ) -> np.ndarray:
     """The unknown voxels that block under the configured policy."""
     if map_config.unknown_policy == "free":
@@ -180,10 +194,10 @@ def _unknown_freed_by_cell_model(
     voxels: VoxelGrid,
     map_config: MapConfig,
     workspace_config: WorkspaceConfig,
-    camera_frustum: CameraFrustum,
+    camera_frustum: CameraFrustum | FrustumUnion,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The unknown voxels the cell model frees: beside the table's column, and
-    inside the column but out of the camera's view.
+    inside the column but out of every camera's view.
 
     The cell model assumes clutter only sits on the table, so unknown space can
     hide an obstacle only above the table. Elsewhere the model is trusted: out of

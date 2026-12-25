@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation
 
 from robust_manipulation.config import CameraConfig
 from robust_manipulation.data import CameraIntrinsics, SensorFrame
-from robust_manipulation.sim.scene import COLLISION_GROUP, Scene
+from robust_manipulation.sim.scene import COLLISION_GROUP, Scene, camera_name
 
 _NEIGHBOR_SHIFTS = ((1, 0), (-1, 0), (1, 1), (-1, 1))  # (shift, axis)
 
@@ -127,11 +127,12 @@ def back_project(
 
 
 class DepthCamera:
-    """The scene's depth camera. Call `close` (or use `with`) to free the renderer."""
+    """One of the scene's depth cameras. Call `close` (or use `with`) to free the renderer."""
 
-    def __init__(self, scene: Scene, camera_config: CameraConfig | None = None):
+    def __init__(self, scene: Scene, camera_config: CameraConfig | None = None, view: int = 0):
         self.scene = scene
-        self.config = camera_config or scene.config.camera
+        self.config = camera_config or scene.config.camera.views()[view]
+        self._camera_id = scene.model.camera(camera_name(view)).id
         self.intrinsics = camera_intrinsics(self.config)
         self._renderer = mujoco.Renderer(scene.model, self.config.height, self.config.width)
         self._options = mujoco.MjvOption()
@@ -152,7 +153,7 @@ class DepthCamera:
 
     def true_pose(self) -> tuple[np.ndarray, np.ndarray]:
         """Ground-truth camera position and world-from-camera rotation."""
-        camera_id = self.scene.camera_id
+        camera_id = self._camera_id
         # Recomputed from the model so it is valid even before any forward pass.
         rotation = np.zeros(9)
         mujoco.mju_quat2Mat(rotation, self.scene.model.cam_quat[camera_id])
@@ -161,7 +162,7 @@ class DepthCamera:
     def render(self) -> tuple[np.ndarray, np.ndarray]:
         """Noise-free depth (H, W), 0 without a return, and body id per pixel, -1 for background."""
         mujoco.mj_forward(self.scene.model, self.scene.data)
-        self._renderer.update_scene(self.scene.data, self.scene.camera_id, self._options)
+        self._renderer.update_scene(self.scene.data, self._camera_id, self._options)
 
         self._renderer.enable_depth_rendering()
         depth = self._renderer.render().copy()
