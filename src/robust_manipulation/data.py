@@ -175,6 +175,9 @@ class RobotModel(Protocol):
     joint_limits: np.ndarray  # (7, 2) lower and upper limit per joint
     finger_sphere_mask: np.ndarray  # (S,) True for spheres on the finger links
     fixed_sphere_mask: np.ndarray  # (S,) True for spheres on the base link, which never moves
+    # Meters from the TCP back along the approach to the nearest sphere of the hand
+    # itself (the fingers excluded): how deep a grasp can reach before the palm hits.
+    palm_clearance: float
 
     def self_collides(self, q: np.ndarray) -> bool:
         """Whether links that are not neighbors in the chain touch at q."""

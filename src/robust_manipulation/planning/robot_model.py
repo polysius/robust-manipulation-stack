@@ -230,6 +230,10 @@ class PandaModel:
         self.finger_sphere_mask = np.isin(self._spheres.body_names, FINGER_BODIES)
         # The base is bolted down, so no configuration can move it out of a collision.
         self.fixed_sphere_mask = self._spheres.body_names == "link0"
+        # The TCP sits on the hand's z axis, so the approach is the hand frame's +z.
+        hand = self._spheres.body_names == "hand"
+        hand_front = self._spheres.local_centers[hand, 2] + self._spheres.radii[hand]
+        self.palm_clearance = float(TCP_OFFSET[2] - hand_front.max())
         self._self_pairs = self._self_collision_pairs()
 
     def collision_spheres(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

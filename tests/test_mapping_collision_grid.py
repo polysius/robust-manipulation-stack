@@ -84,6 +84,17 @@ def test_cell_model_frees_unseen_space_and_blocks_below_the_table():
     assert not build(voxels, free_policy).blocked[BELOW_TABLE]
 
 
+def test_cell_model_frees_unknown_space_beside_the_table():
+    """Clutter only sits on the table, so space the robot's base hides is not an obstacle."""
+    voxels = make_voxels(VoxelState.UNKNOWN)
+    beside_table = (5, 20, 20)  # x = 0.055: in view, short of the table's edge at x = 0.15
+    assert make_frustum().contains(voxels.centers_of(np.array([beside_table])))[0]
+
+    assert not build(voxels).blocked[beside_table]
+    assert build(voxels).blocked[IN_VIEW]
+    assert build(voxels, MapConfig(cell_model=False)).blocked[beside_table]
+
+
 def test_robot_filter_frees_the_spheres_but_not_the_cell():
     voxels = make_voxels(VoxelState.UNKNOWN)
     voxels.states[IN_VIEW] = VoxelState.OCCUPIED

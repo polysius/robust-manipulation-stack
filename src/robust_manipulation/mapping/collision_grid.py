@@ -61,7 +61,7 @@ def build_collision_grid(
     links may enter, from `target_shadow_mask` or `transfer_free_mask`.
     """
     blocked = voxels.states == VoxelState.OCCUPIED
-    blocked |= _blocking_unknown(voxels, map_config, camera_frustum)
+    blocked |= _blocking_unknown(voxels, map_config, workspace_config, camera_frustum)
 
     if map_config.robot_filter and robot_free_spheres is not None:
         blocked &= ~_sphere_mask(voxels, *robot_free_spheres)
@@ -129,7 +129,10 @@ def transfer_free_mask(
 
 
 def _blocking_unknown(
-    voxels: VoxelGrid, map_config: MapConfig, camera_frustum: CameraFrustum
+    voxels: VoxelGrid,
+    map_config: MapConfig,
+    workspace_config: WorkspaceConfig,
+    camera_frustum: CameraFrustum,
 ) -> np.ndarray:
     """The unknown voxels that block under the configured policy."""
     if map_config.unknown_policy == "free":
@@ -139,11 +142,26 @@ def _blocking_unknown(
 
     unknown = voxels.states == VoxelState.UNKNOWN
     if map_config.cell_model:
-        # Out of view, the static cell model is trusted and the space is free.
+        # The cell model assumes clutter only sits on the table, so unknown space
+        # can hide an obstacle only above the table. Elsewhere the model is trusted:
+        # out of view, and in the shadow the robot's base casts behind itself.
+        unknown &= _table_column_mask(voxels, workspace_config)
         indices = np.argwhere(unknown)
         unseen = indices[~camera_frustum.contains(voxels.centers_of(indices))]
         unknown[tuple(unseen.T)] = False
     return unknown
+
+
+def _table_column_mask(voxels: VoxelGrid, workspace: WorkspaceConfig) -> np.ndarray:
+    """The voxels above the table's footprint, at any height."""
+    center = np.array(workspace.table_center[:2])
+    half = np.array(workspace.table_half_size[:2])
+    xs = voxels.origin[0] + (np.arange(voxels.shape[0]) + 0.5) * voxels.resolution
+    ys = voxels.origin[1] + (np.arange(voxels.shape[1]) + 0.5) * voxels.resolution
+    in_x = np.abs(xs - center[0]) <= half[0]
+    in_y = np.abs(ys - center[1]) <= half[1]
+    footprint = in_x[:, None] & in_y[None, :]
+    return np.broadcast_to(footprint[:, :, None], voxels.shape).copy()
 
 
 def _cell_model_mask(voxels: VoxelGrid, workspace: WorkspaceConfig) -> np.ndarray:
