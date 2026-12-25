@@ -206,7 +206,7 @@ The evaluation adds what the red team asked for:
 
 - **MuJoCo collides a mesh as its convex hull.** Until CoACD runs, the mug's handle opening is solid. Splitting the mug took about 90 to 100 s and gave 65 parts, so it is an offline step, cached once per object.
 - **YCB mesh origins sit off-center**, about 8 cm on the soup can. Positions come from each geom's center of mass, not the body frame.
-- **The robot filter in simulation is perfect.** It uses the segmentation image, while D2 defines the filter from the joint state. Evaluation therefore never measures filter errors; a joint-state filter is a later variant. After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
+- **The robot filter in simulation is perfect by default.** It uses the segmentation image, while D2 defines the filter from the joint state. `CameraConfig.joint_state_filter` filters from the joint state instead ("The robot filter from the joint state"). After a grasp, the held object's pixels are removed along with the robot's, so the next scan does not map it as an obstacle.
 - **Attaching the object in the planner's collision model (D2) is project code.** MuJoCo's own attach builds models; it does not attach at runtime.
 - **MuJoCo 4.x is recent** (4.2.0 was published on 2026-12-16), so the version stays pinned.
 - **Licenses.** MuJoCo and the Menagerie Panda are Apache-2.0, `octomap-python` and OMPL are BSD-3-Clause, CoACD is MIT. YCB is reported as CC BY 4.0, which needs attribution; that is not confirmed here, which is one more reason the meshes are fetched, not committed.
@@ -519,6 +519,16 @@ No gain was measured: 11 gained and 12 lost. The default barely notices the impe
 
 Encoder, table and depth errors each leave the gain in place; the model mismatch halves it, and with all four together none is left. No run had a collision or a false-free plan. Whether self-calibration helps a real cell therefore turns on how closely the robot model matches the robot as the camera sees it, which this simulation cannot answer.
 
+## The robot filter from the joint state
+
+`mapping/robot_filter.py` (`CameraConfig.joint_state_filter`, off by default) removes from each depth frame the points within a margin of the robot's collision hulls, posed by forward kinematics at the reported joint angles. The rays of removed points still clear the space up to them. The hulls are what the camera renders and what self-calibration already holds, a margin on them is the same distance on every side, and the model mismatch imperfection applies to them. The planner's spheres would serve about as well: at 4 cm they cover the camera errors below as the hulls do at 5 cm, and with the hand near clutter they take fewer pixels of other objects, 1 a frame against 6.
+
+The camera's pose error sets the margin. Over 2000 errors drawn from the config, one frame of the parked arm keeps robot pixels in 47% of them at 2 cm, 13% at 3 cm, 1.9% at 4 cm and 0.1% at 5 cm. Encoder error of 0.5 to 1 mrad changes the kept count by under 1%. The margin is 5 cm. From the parked pose it removes no target or other object, and at most a few table pixels. With the hand posed 18 cm above the target, which no trial senses from, it would take a mean of 1 target pixel and 5 pixels of other objects per frame.
+
+The margin was first 4 cm. On seeds 300 to 339 that lost 2 of 120 trials without imperfections and 1 with them, because the camera errors of seeds 300 and 316 left 250 to 830 robot points across the five frames, which blocked the shoulder links. At 5 cm both variants succeed on the same trials as the segmentation filter, 66 of 120 and 64 of 120 with realistic imperfections, with no collisions and no false-free plans. The 5 cm figures are not held out, since the margin changed after those losses.
+
+No image is taken while an object is held. A trial senses before its first grasp, and again only after the gripper opened on a failed one. With self-calibration on, the filter runs before the pose correction, so it still needs the wide margin. Filtering after the correction has not been built.
+
 ## Regrasping after a failed grasp
 
 The reframe lists closed-loop execution as a gap. With `RegraspConfig.max_attempts` above one (commit af0b81c, the `regrasp` variant allows 3, off by default), the robot reads its finger opening after closing and after the lift. At 2 mm or less the fingers hold nothing: closed on air they meet. On a failure it opens the gripper, plans its way back to the start configuration on the transit grid, looks again with the same calibration error and fresh pixel noise, and plans a grasp that is not within 2 cm and 20° of one that failed. If it finds no way back, it stops rather than retrace down beside an object it may have knocked over.
@@ -552,6 +562,7 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | Self-calibration with realistic imperfections: 77 against 78, 11 gained, 12 lost | `realism/realistic.jsonl` | `default-realistic`, `self-calibrated-realistic` |
 | One imperfection at a time, for example the encoder: 54 against 44, 12 and 2 | `realism/single-default.jsonl`, `realism/single-selfcal.jsonl` | `default-encoder-error`, `self-calibrated-encoder-error` |
 | Model mismatch alone: 48 against 44, 8 and 4 | `heldout-selfcal/heldout-200.jsonl`, `realism/single-selfcal.jsonl` | `default`, `self-calibrated-model-mismatch` |
+| Joint-state robot filter at 5 cm: 66 against 66 and 64 against 64, nothing gained or lost | `joint-filter/baselines-300.jsonl`, `joint-filter/margin50-300.jsonl` (the 4 cm runs are in `margin40-and-baselines-300.jsonl`) | `default`, `joint-state-filter`; `default-realistic`, `joint-state-filter-realistic` |
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
 
