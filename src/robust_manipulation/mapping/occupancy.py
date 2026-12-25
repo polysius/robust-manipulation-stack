@@ -192,6 +192,23 @@ class OccupancyMap:
         return lower[overlaps], upper[overlaps], np.array(values)[overlaps]
 
 
+def clamp_shares(probabilities: np.ndarray, map_config: MapConfig) -> tuple[float | None, float | None]:
+    """D1: the shares of observed voxels sitting at the clamping minimum and maximum.
+
+    `probabilities` is a VoxelGrid's, NaN where unknown. Both shares are None
+    when nothing was observed.
+    """
+    observed = probabilities[~np.isnan(probabilities)]
+    if observed.size == 0:
+        return None, None
+    # The tree stores log-odds as float32, so the limits come back rounded. The
+    # tolerance stays far below the 0.004 between the maximum and four hits.
+    tolerance = 1e-4
+    at_min = np.mean(observed <= map_config.clamp_min + tolerance)
+    at_max = np.mean(observed >= map_config.clamp_max - tolerance)
+    return float(at_min), float(at_max)
+
+
 def _mark_segments(passed: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> None:
     """Set each voxel of passed that a segment from starts[n] to ends[n] goes through.
 

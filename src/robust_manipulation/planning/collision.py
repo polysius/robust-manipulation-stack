@@ -79,6 +79,15 @@ class GridChecker:
             return False
         return not self.robot.self_collides(q)
 
+    def colliding_finger_spheres(self, q: np.ndarray) -> np.ndarray:
+        """Which finger spheres the grid blocks at q, one bool per moving finger sphere.
+
+        For measurements, so it does not count toward the planner's budget.
+        """
+        centers, radii = self.robot.collision_spheres(q)
+        distances = self.grid.distance_at(centers[self._finger_spheres], fingers=True)
+        return distances <= radii[self._finger_spheres] + self.padding
+
     def is_edge_valid(self, q_from: np.ndarray, q_to: np.ndarray) -> bool:
         """Checks the whole segment, both ends included."""
         steps = int(np.ceil(np.abs(q_to - q_from).max() / self.edge_step))

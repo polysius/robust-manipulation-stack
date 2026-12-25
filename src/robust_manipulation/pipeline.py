@@ -15,6 +15,7 @@ The steps follow docs/decisions.md:
 
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -40,6 +41,8 @@ from robust_manipulation.mapping import (
     CameraFrustum,
     OccupancyMap,
     build_collision_grid,
+    clamp_shares,
+    count_freed_voxels,
     target_shadow_mask,
     transfer_free_mask,
 )
@@ -72,6 +75,17 @@ class TrialResult:
     false_blocked: bool | None = None  # None unless the oracle ran
     candidates: int = 0
     reachable: int = 0  # reachable grasps found, up to MAX_PLANNED_GRASPS
+    # D1: shares of observed voxels at the clamping limits after sensing.
+    clamp_min_share: float | None = None
+    clamp_max_share: float | None = None
+    # D2: voxels each rule freed, keyed as in count_freed_voxels.
+    freed_voxels: dict[str, int] | None = None
+    # D2: the planned grasp pose collides without the grasp exception.
+    needed_grasp_exception: bool | None = None
+    # D2: with unknown space free, a "no_grasp" trial finds a reachable grasp, or
+    # a "no_plan" trial finds a plan. None for every other outcome.
+    blocked_by_unknown: bool | None = None
+    touched_target_before_close: bool | None = None  # None unless the plan was executed
     plan_stats: list[dict] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
 
@@ -132,8 +146,9 @@ def run_trial(
 
     with _timed(timings, "sense_and_map"):
         perception = sense(scene, config, rng)
+    at_min, at_max = clamp_shares(perception.voxels.probabilities, config.map)
     if len(perception.target_points) == 0:
-        return TrialResult("no_target", timings=timings)
+        return TrialResult("no_target", clamp_min_share=at_min, clamp_max_share=at_max, timings=timings)
 
     q_start = perception.frames[-1].arm_qpos
     with _timed(timings, "collision_grids"):
@@ -153,17 +168,28 @@ def run_trial(
             ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
         )
     result = TrialResult("no_grasp", candidates=len(candidates), reachable=len(reachable), timings=timings)
+    result.clamp_min_share, result.clamp_max_share = at_min, at_max
+    result.freed_voxels = count_freed_voxels(
+        perception.voxels, config.map, config.workspace, perception.frustum, _start_body(robot, config, q_start)
+    )
     plan = None
+    planner_rng = None
     if reachable:
+        # A copy of the stream as planning finds it, so that a replan can draw the
+        # same samples without moving the trial's later draws.
+        planner_rng = copy.deepcopy(rng)
         with _timed(timings, "planning"):
-            sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
-            planner = LazyPRM(robot.joint_limits, sampler, config.planner)
-            planner.build(transit_checker)
-            setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
-            plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, result.plan_stats)
+            plan = _plan_on_map(
+                robot, config, grids, perception, transit_checker, approach_checker,
+                reachable, q_start, rng, result.plan_stats,
+            )
     if plan is None:
         if reachable:
             result.outcome = "no_plan"
+        with _timed(timings, "blocked_by_unknown"):
+            result.blocked_by_unknown = succeeds_with_unknown_free(
+                perception, config, robot, q_start, ranked, planner_rng
+            )
         # D1 counts a trial as false-blocked whenever the map rules out a plan that
         # the true scene allows, including when it rules out every grasp pose. With
         # no candidates at all there is nothing for the map to have blocked.
@@ -174,10 +200,11 @@ def run_trial(
                 )
         return result
 
+    result.needed_grasp_exception = needs_grasp_exception(transit_checker, approach_checker, plan.q_grasp)
     target = scene.target_body_id
     result.false_free = planned_paths_collide(ground_truth, plan, config.planner.edge_step, target)
     with _timed(timings, "execution"):
-        result.collided = execute(executor, plan)
+        result.collided, result.touched_target_before_close = execute(executor, plan)
         result.grasp_succeeded = executor.grasp_succeeded(target, SUCCESS_LIFT)
     if result.collided:
         result.outcome = "collision"
@@ -222,8 +249,7 @@ def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
 def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, q_start: np.ndarray) -> Grids:
     """The two collision grids D2 calls for."""
     voxels = perception.voxels
-    centers, radii = robot.collision_spheres(q_start)
-    start_body = (centers, radii + config.map.link_padding)
+    start_body = _start_body(robot, config, q_start)
 
     shadow = target_shadow_mask(
         voxels, perception.target_points, perception.frames[-1].camera_position, config.grasp.max_opening
@@ -242,6 +268,43 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
         )
 
     return Grids(transit=grid(None), grasp=grid(target_region), target_region=target_region)
+
+
+def needs_grasp_exception(transit: GridChecker, grasp: GridChecker, q_grasp: np.ndarray) -> bool:
+    """D2: is a finger sphere at q_grasp blocked without the exception and clear with it?"""
+    without_exception = transit.colliding_finger_spheres(q_grasp)
+    with_exception = grasp.colliding_finger_spheres(q_grasp)
+    return bool(np.any(without_exception & ~with_exception))
+
+
+def succeeds_with_unknown_free(
+    perception: Perception,
+    config: StackConfig,
+    robot: PandaModel,
+    q_start: np.ndarray,
+    ranked: list[GraspCandidate],
+    planner_rng: np.random.Generator | None,
+) -> bool:
+    """D2: did unknown space alone stop a failed trial? Retry on the same map with it free.
+
+    Without `planner_rng` the trial found no reachable grasp, so finding one is
+    enough. With it the trial found no path, so a whole plan has to come out.
+    """
+    free_config = replace(config, map=replace(config.map, unknown_policy="free"))
+    grids = build_grids(perception, free_config, robot, q_start)
+    transit_checker = _grid_checker(robot, grids.transit, free_config, "transit")
+    approach_checker = _grid_checker(robot, grids.grasp, free_config, "approach")
+    reachable = reachable_grasps(
+        ranked, robot, transit_checker, approach_checker, q_start, limit=MAX_PLANNED_GRASPS
+    )
+    if planner_rng is None or not reachable:
+        return bool(reachable)
+
+    plan = _plan_on_map(
+        robot, free_config, grids, perception, transit_checker, approach_checker,
+        reachable, q_start, planner_rng, stats=[],
+    )
+    return plan is not None
 
 
 def plan_first_feasible_grasp(
@@ -279,6 +342,17 @@ def plan_first_feasible_grasp(
     return None
 
 
+def _plan_on_map(
+    robot, config, grids, perception, transit_checker, approach_checker, reachable, q_start, rng, stats
+) -> GraspPlan | None:
+    """Build the roadmap on the stack's map and plan the first grasp that works."""
+    sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
+    planner = LazyPRM(robot.joint_limits, sampler, config.planner)
+    planner.build(transit_checker)
+    setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
+    return plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, stats)
+
+
 def _map_setup(robot, config, grids, perception, transit_checker, approach_checker) -> PlanningSetup:
     """The stack's own checks: D2's grids, with the held object attached for transfer."""
     table_top = config.workspace.table_center[2] + config.workspace.table_half_size[2]
@@ -291,17 +365,24 @@ def _map_setup(robot, config, grids, perception, transit_checker, approach_check
     return PlanningSetup(transit_checker, approach_checker, transfer_for)
 
 
-def execute(executor: Executor, plan: GraspPlan) -> bool:
-    """Run the plan in simulation; return whether the robot touched anything but the target."""
-    steps = [
+def execute(executor: Executor, plan: GraspPlan) -> tuple[bool, bool]:
+    """Run the plan in simulation.
+
+    Returns whether the robot touched anything but the target, and whether it
+    touched the target before the fingers started to close.
+    """
+    before_close = [
         executor.open_gripper(),
         executor.follow(plan.transit_path),
         executor.follow(plan.q_grasp[None]),  # straight approach
+    ]
+    from_close = [
         executor.close_gripper(),
         executor.follow(plan.q_lift[None]),
         executor.follow(plan.transfer_path),
     ]
-    return any(step.collided for step in steps)
+    collided = any(step.collided for step in before_close + from_close)
+    return collided, any(step.touched_target for step in before_close)
 
 
 def planned_paths_collide(ground_truth: GroundTruth, plan: GraspPlan, step: float, target: int) -> bool:
@@ -369,6 +450,12 @@ def _grid_checker(robot, grid, config: StackConfig, setup: str, grasp_id=None, a
         grasp_id=grasp_id,
         attached_spheres=attached_spheres,
     )
+
+
+def _start_body(robot: PandaModel, config: StackConfig, q_start: np.ndarray):
+    """The padded robot at the start state, which D2's robot filter frees."""
+    centers, radii = robot.collision_spheres(q_start)
+    return centers, radii + config.map.link_padding
 
 
 def _held_object_points(

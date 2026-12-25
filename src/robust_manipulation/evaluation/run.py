@@ -48,6 +48,7 @@ def _with_planner(**changes):
 VARIANTS = {
     "default": lambda config: config,
     "unknown-free": _with_map(unknown_policy="free"),
+    "unknown-occupied-no-rules": _with_map(robot_filter=False, cell_model=False, grasp_exception=False),
     "threshold-0.3": _with_map(occupancy_threshold=0.3),
     "threshold-0.7": _with_map(occupancy_threshold=0.7),
     "sampler-cell": _with_planner(sampler="cell"),
@@ -102,6 +103,12 @@ def run_job(job: Job) -> dict:
             "false_blocked": result.false_blocked,
             "candidates": result.candidates,
             "reachable": result.reachable,
+            "clamp_min_share": result.clamp_min_share,
+            "clamp_max_share": result.clamp_max_share,
+            "freed_voxels": result.freed_voxels,
+            "needed_grasp_exception": result.needed_grasp_exception,
+            "blocked_by_unknown": result.blocked_by_unknown,
+            "touched_target_before_close": result.touched_target_before_close,
             "collision_checks": sum(s.get("collision_checks", 0) for s in result.plan_stats),
             "plan_stats": result.plan_stats,
             "timings": result.timings,
@@ -157,7 +164,9 @@ def summarize(records: list[dict]) -> list[dict]:
     for (variant, scene_type), group in sorted(groups.items()):
         trials = len(group)
         successes = sum(r["outcome"] == "success" for r in group)
-        oracle_runs = [r for r in group if r.get("false_blocked") is not None]
+        oracle_runs = _measured(group, "false_blocked")
+        unknown_checks = _measured(group, "blocked_by_unknown")
+        executed = _measured(group, "touched_target_before_close")
         rows.append(
             {
                 "variant": variant,
@@ -167,8 +176,14 @@ def summarize(records: list[dict]) -> list[dict]:
                 "success_interval": wilson_interval(successes, trials),
                 "collisions": sum(bool(r.get("collided")) for r in group),
                 "false_free": sum(bool(r.get("false_free")) for r in group),
-                "false_blocked": sum(bool(r.get("false_blocked")) for r in oracle_runs),
+                "false_blocked": sum(r["false_blocked"] for r in oracle_runs),
                 "oracle_runs": len(oracle_runs),
+                "median_clamp_min_share": _median_of(group, "clamp_min_share"),
+                "median_clamp_max_share": _median_of(group, "clamp_max_share"),
+                "blocked_by_unknown": sum(r["blocked_by_unknown"] for r in unknown_checks),
+                "unknown_checks": len(unknown_checks),
+                "early_touches": sum(r["touched_target_before_close"] for r in executed),
+                "executed": len(executed),
                 "outcomes": dict(Counter(r["outcome"] for r in group)),
                 "median_seconds": float(np.median([r["seconds"] for r in group])),
             }
@@ -176,10 +191,25 @@ def summarize(records: list[dict]) -> list[dict]:
     return rows
 
 
+def _measured(records: list[dict], key: str) -> list[dict]:
+    """The records that have a value for key: not every trial gets every measurement."""
+    return [r for r in records if r.get(key) is not None]
+
+
+def _median_of(records: list[dict], key: str) -> float | None:
+    values = [r[key] for r in _measured(records, key)]
+    return float(np.median(values)) if values else None
+
+
+def _percent(share: float | None) -> str:
+    return "-" if share is None else f"{share:.0%}"
+
+
 def format_summary(rows: list[dict]) -> str:
     columns = [
         "variant", "scenes", "n", "success", "95% interval",
-        "collided", "false-free", "false-blocked", "median s", "outcomes",
+        "collided", "false-free", "false-blocked", "unknown-blocked", "early touch",
+        "at min", "at max", "median s", "outcomes",
     ]
     table = [columns]
     for row in rows:
@@ -194,6 +224,10 @@ def format_summary(rows: list[dict]) -> str:
                 str(row["collisions"]),
                 str(row["false_free"]),
                 f"{row['false_blocked']} of {row['oracle_runs']}",
+                f"{row['blocked_by_unknown']} of {row['unknown_checks']}",
+                f"{row['early_touches']} of {row['executed']}",
+                _percent(row["median_clamp_min_share"]),
+                _percent(row["median_clamp_max_share"]),
                 f"{row['median_seconds']:.1f}",
                 ", ".join(f"{name} {count}" for name, count in sorted(row["outcomes"].items())),
             ]

@@ -3,7 +3,7 @@ import pytest
 
 from robust_manipulation.config import MapConfig, WorkspaceConfig
 from robust_manipulation.data import CameraIntrinsics, SensorFrame, VoxelState
-from robust_manipulation.mapping import OccupancyMap
+from robust_manipulation.mapping import OccupancyMap, clamp_shares
 
 # A small box keeps the tests fast. The camera looks along world -x at a cube.
 WORKSPACE = WorkspaceConfig(box_min=(0.0, -0.3, 0.0), box_max=(1.0, 0.3, 0.6))
@@ -94,3 +94,30 @@ def test_empty_map_is_all_unknown():
     grid = OccupancyMap(MapConfig(), WORKSPACE).to_voxel_grid()
     assert np.all(grid.states == VoxelState.UNKNOWN)
     assert np.all(np.isnan(grid.probabilities))
+
+
+def test_clamp_shares_count_observed_voxels_at_each_limit():
+    occupancy = OccupancyMap(MapConfig(), WORKSPACE)
+    occupancy.insert(make_frame(front_face_points()))
+    once = occupancy.to_voxel_grid()
+    assert clamp_shares(once.probabilities, MapConfig()) == (0.0, 0.0)
+
+    # Five identical frames drive every observed voxel to one limit or the other.
+    for _ in range(4):
+        occupancy.insert(make_frame(front_face_points()))
+    at_min, at_max = clamp_shares(occupancy.to_voxel_grid().probabilities, MapConfig())
+    assert at_min > 0 and at_max > 0
+    assert at_min + at_max == pytest.approx(1.0)
+
+
+def test_four_hits_are_not_at_the_maximum_clamp():
+    occupancy = OccupancyMap(MapConfig(), WORKSPACE)
+    for _ in range(4):
+        occupancy.insert(make_frame(front_face_points()))
+    _, at_max = clamp_shares(occupancy.to_voxel_grid().probabilities, MapConfig())
+    assert at_max == 0.0
+
+
+def test_clamp_shares_of_an_empty_map_are_undefined():
+    grid = OccupancyMap(MapConfig(), WORKSPACE).to_voxel_grid()
+    assert clamp_shares(grid.probabilities, MapConfig()) == (None, None)
