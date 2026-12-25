@@ -104,6 +104,16 @@ VARIANTS = {
     "self-calibrated-depth-bias": _with_imperfections(DEPTH_BIAS, self_calibrate=True),
 }
 
+# Self-calibration weighed against the expected calibration error, without and
+# with the imperfections.
+_robust_calibration = _with_camera(self_calibrate=True, self_calibration_prior=True)
+VARIANTS |= {
+    "self-calibrated-robust": _robust_calibration,
+    "self-calibrated-robust-realistic": lambda config: _robust_calibration(
+        _with_imperfections(REALISTIC, self_calibrate=True)(config)
+    ),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

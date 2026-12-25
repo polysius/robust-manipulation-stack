@@ -60,6 +60,12 @@ class CameraConfig:
     extrinsic_rotation_sigma_degrees: float = 0.5
     # Correct each camera's pose against the table top and the robot's own body.
     self_calibrate: bool = False
+    # With self_calibrate: also weigh how large calibration error is (the two extrinsic
+    # sigmas above), so that a robot model or table that is slightly off cannot drag
+    # the camera in directions the cell barely measures.
+    self_calibration_prior: bool = False
+    # For that fit: how far the table and the robot model may be from the real ones.
+    self_calibration_surface_sigma: float = 0.001  # meters
     # One (position, target) pair per additional fixed camera.
     extra_views: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
 
