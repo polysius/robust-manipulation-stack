@@ -12,7 +12,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
 - **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
-- **Decide:** whether to turn on camera self-calibration by default. It cuts the pose error against the robot about tenfold and early touches by about four fifths, and over 230 scenes, half of them held out, it gains 30 and loses 12 against the default (p below 0.01), with no collisions. The simulation flatters it, since the robot model is exactly what the camera renders. The data favor turning it on ("Correcting each camera against the table and the robot").
+- **Decide:** whether to turn on camera self-calibration by default. In a perfect simulation it cuts the pose error against the robot about tenfold and, over 230 scenes, half of them held out, gains 30 and loses 12 against the default (p below 0.01), with no collisions. With realistic imperfections the gain disappears, 77 against 78 of 120: a robot model 1 to 2 mm and 1 to 2% off per link leaves the camera about 10 mm off, while encoder, table and depth errors alone each keep the gain. Leave it off until a correction that tolerates model mismatch is measured, or the real robot's model is checked against its own depth images ("Correcting each camera against the table and the robot").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -472,7 +472,52 @@ No collisions. Early touches fell from 27 of 100 executed trials to 5 of 99, and
 
 With self-calibration on both cameras and registration (`selfcal-twoview.jsonl`), two cameras get 33 of 50 beside scenes and 15 of 20 hidden ones, against 28 and 12 registered without it. That comparison also mixes in the guarded approach, which the registered runs predate. Against one self-calibrated camera, two win in beside scenes (33 against 24) and not in hidden ones (15 against 18 on seeds 0 to 19).
 
-These numbers are optimistic for hardware. The robot model is exactly the geometry the simulated camera renders, the robot's and the table's pixels come from the simulator's labels, and nothing simulates a mesh mismatch, encoder error, an uneven table or depth bias. It adds about 2.3 s per trial with one camera and 4.5 s with two.
+These numbers are optimistic for hardware. The robot model is exactly the geometry the simulated camera renders, and the robot's and the table's pixels come from the simulator's labels. It adds about 2.3 s per trial with one camera and 4.5 s with two.
+
+**Under realistic imperfections.** Commit 40d53cf adds imperfections for evaluation only (`ImperfectionConfig`, all off by default; with all off, 24 replayed trials match `heldout-200.jsonl` in every field but timing). Each is drawn once per trial with a random sign or direction:
+
+| Imperfection | Size | Basis |
+|---|---|---|
+| Encoder offset, per joint | 0.5 to 1 mrad, about 1 mm at the hand | judgment, for a calibrated arm |
+| Self-calibration's robot model, per link hull | scaled 1 to 2% about its middle and shifted 1 to 2 mm | judgment |
+| Table | 2 to 3 mm off its believed height, tilted 0.2° | judgment |
+| Depth scale | 0.2 to 0.5% long or short | judgment, a few millimeters at 1 m |
+
+All four sizes are judgment calls, not measurements. The encoder figure assumes a calibrated arm; an uncalibrated one can be several times worse. The model mismatch perturbs each link on its own; a real robot's covers, cables and CAD error may be larger, smaller or systematic.
+
+Residual pose error of the primary camera over the same 110 scenes, median and 90th percentile, with the number of scenes left worse than no correction (`results/realism/`, from the worker's residual scripts). Before correction it is 13.1 and 24.1 mm, or 14.1 and 24.6 mm when depth bias moves the points:
+
+| Imperfection | Table and robot | Worse than before |
+|---|---|---|
+| none | 1.2 and 2.2 mm | 0 |
+| encoder | 1.3 and 2.3 mm | 0 |
+| table | 3.5 and 4.7 mm | 0 |
+| depth | 2.5 and 3.7 mm | 3 |
+| model mismatch | 10.4 and 21.2 mm | 45 |
+| all four | 11.6 and 20.6 mm | 36 |
+
+The mismatch's size decides it: at half the size the residual is 5.4 and 11.1 mm (15 scenes worse), at a fifth 2.2 and 4.8 mm (1 scene worse). The shift does less harm than the scaling (6.2 and 10.2 mm alone, against 12.8 and 17.8 mm). A model 1 to 2 mm off per link becomes about 10 mm at the objects; why it is amplified that much has not been traced.
+
+End to end on seeds 200 to 239 of each scene type, with all four imperfections (`results/realism/realistic.jsonl`):
+
+| Scenes | Default | Self-calibrated | Gained and lost |
+|---|---|---|---|
+| beside (40) | 18 (31% to 60%) | 20 (35% to 65%) | 4 and 2 |
+| hidden (40) | 30 (60% to 86%) | 26 (50% to 78%) | 2 and 6 |
+| open (40) | 30 (60% to 86%) | 31 (62% to 88%) | 5 and 4 |
+| All (120) | 78 (56% to 73%) | 77 (55% to 72%) | 11 and 12 |
+
+The gain is gone (p = 1). The default barely notices the imperfections, 78 against its 77 without them, while self-calibration falls from 86 to 77. Early touches were 34 of 102 executed trials against 23 of 100, and failed grasps 24 against 23. One imperfection at a time, on the beside and hidden seeds only (80 trials each, against the default with the same imperfection):
+
+| Imperfection | Default | Self-calibrated | Gained and lost |
+|---|---|---|---|
+| none | 44 | 52 | 12 and 4 |
+| encoder | 44 | 54 | 12 and 2 (p 0.013) |
+| table | 42 | 54 | 15 and 3 (p 0.008) |
+| depth | 44 | 53 | 12 and 3 (p 0.035) |
+| model mismatch | 44 | 48 | 8 and 4 (p 0.39) |
+
+Encoder, table and depth errors each leave the gain in place; the model mismatch takes most of it, and all four together take all of it. No run had a collision or a false-free plan. Whether self-calibration helps a real cell therefore turns on how closely the robot model matches the robot as the camera sees it, which this simulation cannot answer.
 
 ## Regrasping after a failed grasp
 
