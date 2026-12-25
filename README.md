@@ -39,6 +39,8 @@ Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is se
 .venv/bin/python -m pytest -q
 ```
 
+GitHub Actions runs the suite on pushes to `main` and `claude/**` branches and on pull requests into `main`. It caches the fetched assets, so only a change to how they are fetched downloads them again.
+
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
 ```

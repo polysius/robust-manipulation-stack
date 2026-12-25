@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Mesa's EGL renders in software (llvmpipe), so no GPU or display is needed.
+      MUJOCO_GL: egl
+      RMS_ASSET_DIR: ${{ github.workspace }}/.assets
+      # Fail the run, rather than skip the sim tests, if the assets are missing.
+      RMS_REQUIRE_ASSETS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install headless rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1-mesa-dri
+
+      - name: Install the package
+        run: python -m pip install -e ".[dev,assets]"
+
+      # The key covers what is fetched and how, including the pinned CoACD version.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.RMS_ASSET_DIR }}
+          key: assets-${{ runner.os }}-${{ hashFiles('scripts/fetch_assets.py', 'src/robust_manipulation/assets.py', 'pyproject.toml') }}
+
+      # Skips whatever the cache already restored.
+      - name: Fetch assets
+        run: python scripts/fetch_assets.py --decompose
+
+      - name: Run tests
+        run: python -m pytest -q -rs
