@@ -65,6 +65,45 @@ def test_a_hit_wins_over_a_clear_ray_in_the_same_frame():
     assert state_at(occupancy.to_voxel_grid(), near)[0] == VoxelState.OCCUPIED
 
 
+def test_a_slanted_ray_clears_every_voxel_it_passes_through():
+    occupancy = OccupancyMap(MapConfig(), WorkspaceConfig())
+    # Slanted in all three axes, so the ray cuts across many voxel corners.
+    end = np.array([0.3037, 0.3071, 0.2013])
+    occupancy.insert(frame(np.zeros((0, 3)), free_ray_endpoints=[end]))
+    grid = occupancy.to_voxel_grid()
+
+    # The voxels on the ray, found by stepping along it in tiny steps. A clear-only
+    # ray stops short of its end, so leave the last two voxel lengths out.
+    length = np.linalg.norm(end - CAMERA)
+    step = grid.resolution / 1000
+    distances = np.arange(step, length - 2 * grid.resolution, step)
+    on_ray = CAMERA + (end - CAMERA) / length * distances[:, None]
+    crossed = np.unique(grid.indices_of(on_ray), axis=0)
+
+    assert np.all(grid.states[tuple(crossed.T)] == VoxelState.FREE)
+
+
+def test_no_holes_where_many_rays_end_in_the_same_voxels():
+    occupancy = OccupancyMap(MapConfig(), WorkspaceConfig())
+    # A dense fan of clear-only rays, several to each voxel at its far end. Rays
+    # that end in one voxel pass on different sides of the voxels nearer the
+    # camera, so every one of them has to be traced.
+    y, z = np.meshgrid(np.arange(-0.2, 0.2, 0.004), np.arange(0.2, 0.6, 0.004))
+    ends = np.column_stack([np.zeros(y.size), y.ravel(), z.ravel()])
+    occupancy.insert(frame(np.zeros((0, 3)), free_ray_endpoints=ends))
+    grid = occupancy.to_voxel_grid()
+
+    # Every voxel some ray crosses, found by stepping along all of them. The last
+    # two voxel lengths are left out, where a clear-only ray has stopped.
+    for end in ends:
+        length = np.linalg.norm(end - CAMERA)
+        step = grid.resolution / 20
+        distances = np.arange(step, length - 2 * grid.resolution, step)
+        on_ray = CAMERA + (end - CAMERA) / length * distances[:, None]
+        states = grid.states[tuple(grid.indices_of(on_ray).T)]
+        assert np.all(states == VoxelState.FREE)
+
+
 def test_insert_is_fast_enough_for_a_camera_frame():
     rng = np.random.default_rng(1)
     table = np.column_stack([rng.uniform(0.15, 0.95, 150_000), rng.uniform(-0.6, 0.6, 150_000), np.zeros(150_000)])
