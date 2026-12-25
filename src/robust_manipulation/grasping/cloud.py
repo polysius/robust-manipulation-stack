@@ -6,6 +6,16 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 
+# Extents ignore this share of points at each end, to shrug off stray depth pixels.
+OUTLIER_PERCENT = 0.5
+
+
+def robust_bounds(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Lowest and highest value along the first axis, ignoring the strays at each end."""
+    low, high = np.percentile(values, [OUTLIER_PERCENT, 100 - OUTLIER_PERCENT], axis=0)
+    return low, high
+
+
 def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:
     """Replace the points of each voxel with their centroid, so density is even.
 

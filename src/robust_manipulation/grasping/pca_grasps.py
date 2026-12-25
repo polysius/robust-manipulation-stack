@@ -8,6 +8,9 @@ extent along the viewing direction can be underestimated. Before measuring any
 extent, the cloud is thickened away from the camera by HIDDEN_DEPTH_PADDING.
 Widths measured along the view direction come out larger, which makes the
 generator prefer closing across extents it has seen.
+
+The hand is shallow (about 2 cm from the fingertips' grip point to the palm), so
+every base orientation is also tried as deep as the palm allows.
 """
 
 from __future__ import annotations
@@ -20,20 +23,25 @@ from scipy.spatial.transform import Rotation
 from robust_manipulation.config import CameraConfig, GraspConfig
 from robust_manipulation.data import GraspCandidate
 
-from .cloud import voxel_downsample
+from .cloud import robust_bounds, voxel_downsample
 
 HIDDEN_DEPTH_PADDING = 0.01
 # Room the open fingers need beyond the object's width.
 WIDTH_MARGIN = 0.005
-# Room left between the palm and the object at the deepest insertion.
-PALM_CLEARANCE = 0.005
+# Room left between the palm and the object at the deepest insertion. The finger
+# depth already allows for the collision check's padding, so little more is needed.
+PALM_CLEARANCE = 0.001
+# Half the size of the Panda hand's palm face: along the closing axis and across it.
+PALM_HALF_SPAN = 0.10
+PALM_HALF_THICKNESS = 0.032
 SHALLOWEST_INSERTION = 0.01
 # The fingertip pads reach about this far below the TCP in a top-down grasp.
 MIN_TCP_HEIGHT = 0.008
 # The hand is thick, so a horizontal approach needs the TCP higher above the table.
 MIN_SIDE_TCP_HEIGHT = 0.03
-# Extents ignore this share of points at each end, to shrug off stray depth pixels.
-OUTLIER_PERCENT = 0.5
+# Tall objects get a second side grasp at this share of their height.
+HIGH_SIDE_GRASP = 0.65
+SIDE_HEIGHT_STEP = 0.02
 
 # 180 degrees swaps the fingers, which gives IK a second wrist solution.
 ROLL_DEGREES = (0, 180, 15, -15, 195, 165, 30, -30)
@@ -76,7 +84,7 @@ def generate_candidates(
     cloud = _thicken_hidden_side(
         voxel_downsample(points, config.downsample_voxel), np.asarray(camera_position)
     )
-    top = np.percentile(cloud[:, 2], 100 - OUTLIER_PERCENT)
+    _, top = robust_bounds(cloud[:, 2])
 
     candidates = []
     for axis_u, axis_v in _horizontal_axis_pairs(cloud, config):
@@ -88,26 +96,34 @@ def generate_candidates(
             base=_tcp_rotation(approach=DOWN, closing=narrower),
             anchor=center,
             tilts=TOP_TILT_DEGREES[: config.num_approach_tilts],
-            deepest=min(config.finger_depth - PALM_CLEARANCE, top - MIN_TCP_HEIGHT),
             config=config,
         )
 
-        side_height = max(MIN_SIDE_TCP_HEIGHT, top / 2)
-        if side_height > top - PALM_CLEARANCE:
-            continue  # too flat: a horizontal hand would hit the table
-        side_anchor = np.array([center[0], center[1], side_height])
-        for approach in (axis_u, -axis_u, axis_v, -axis_v):
-            # Close horizontally only: a vertical grasp needs a finger under the object.
-            # This closing sign makes a positive tilt point the approach downward.
-            candidates += _candidates_around(
-                cloud,
-                base=_tcp_rotation(approach=approach, closing=np.cross(approach, DOWN)),
-                anchor=side_anchor,
-                tilts=SIDE_TILT_DEGREES[: config.num_approach_tilts],
-                deepest=config.finger_depth - PALM_CLEARANCE,
-                config=config,
-            )
+        for side_height in _side_heights(top):
+            side_anchor = np.array([center[0], center[1], side_height])
+            for approach in (axis_u, -axis_u, axis_v, -axis_v):
+                # Close horizontally only: a vertical grasp needs a finger under the object.
+                # This closing sign makes a positive tilt point the approach downward.
+                candidates += _candidates_around(
+                    cloud,
+                    base=_tcp_rotation(approach=approach, closing=np.cross(approach, DOWN)),
+                    anchor=side_anchor,
+                    tilts=SIDE_TILT_DEGREES[: config.num_approach_tilts],
+                    config=config,
+                )
     return candidates
+
+
+def _side_heights(top: float) -> list[float]:
+    """TCP heights for side grasps: mid-height, and higher up on tall objects.
+
+    A low horizontal hand runs into the table or a short neighbor, so tall objects
+    get a second, higher try. A flat object gets none.
+    """
+    heights = [max(MIN_SIDE_TCP_HEIGHT, top / 2)]
+    if top * HIGH_SIDE_GRASP > heights[0] + SIDE_HEIGHT_STEP:
+        heights.append(top * HIGH_SIDE_GRASP)
+    return [height for height in heights if height <= top - SHALLOWEST_INSERTION]
 
 
 def _thicken_hidden_side(cloud: np.ndarray, camera_position: np.ndarray) -> np.ndarray:
@@ -154,7 +170,7 @@ def _axis_pair(yaw: float) -> tuple[np.ndarray, np.ndarray]:
 
 def _extent(cloud: np.ndarray, axis: np.ndarray) -> tuple[float, float]:
     """Middle and length of the cloud's span along a unit axis."""
-    low, high = np.percentile(cloud @ axis, [OUTLIER_PERCENT, 100 - OUTLIER_PERCENT])
+    low, high = robust_bounds(cloud @ axis)
     return (low + high) / 2, high - low
 
 
@@ -174,16 +190,12 @@ def _candidates_around(
     base: np.ndarray,
     anchor: np.ndarray,
     tilts: tuple[int, ...],
-    deepest: float,
     config: GraspConfig,
 ) -> list[GraspCandidate]:
     """Vary tilt, roll and depth around one base orientation.
 
-    `anchor` is the point the approach line aims through.
+    `anchor` is the middle of the object at the height the approach line aims through.
     """
-    deepest = max(deepest, 0.0)
-    depths = np.linspace(min(SHALLOWEST_INSERTION, deepest), deepest, config.num_depths)
-
     candidates = []
     for tilt in tilts:
         for roll in ROLL_DEGREES[: config.num_rolls]:
@@ -192,19 +204,14 @@ def _candidates_around(
                 "z", roll, degrees=True
             )
             rotation = base @ offset.as_matrix()
-            closing, approach = rotation[:, 1], rotation[:, 2]
+            closing = rotation[:, 1]
 
             middle, width = _extent(cloud, closing)
             if width + WIDTH_MARGIN > config.max_opening:
                 continue
             centered = anchor + (middle - anchor @ closing) * closing
-            first_surface = np.percentile(cloud @ approach, OUTLIER_PERCENT)
 
-            for depth in depths:
-                position = centered + (first_surface + depth - centered @ approach) * approach
-                # The tolerance keeps the deepest top-down grasp despite rounding.
-                if position[2] < MIN_TCP_HEIGHT - 1e-6:
-                    continue
+            for position in _insertion_positions(cloud, centered, rotation, config):
                 candidates.append(
                     GraspCandidate(
                         position=position,
@@ -214,3 +221,33 @@ def _candidates_around(
                     )
                 )
     return candidates
+
+
+def _insertion_positions(
+    cloud: np.ndarray, middle: np.ndarray, rotation: np.ndarray, config: GraspConfig
+) -> list[np.ndarray]:
+    """TCP positions along the approach line through `middle`, shallowest first.
+
+    The deepest one brings the TCP to the middle of the object, unless the palm
+    meets the object first. Only points under the palm count: with a tilted
+    approach, a rim far to the side would otherwise stop the fingers short.
+    """
+    local = (cloud - middle) @ rotation  # coordinates relative to the approach line
+    under_palm = (np.abs(local[:, 0]) <= PALM_HALF_THICKNESS) & (
+        np.abs(local[:, 1]) <= PALM_HALF_SPAN
+    )
+    if not under_palm.any():
+        return []
+    # Distances along the approach, measured from `middle`.
+    first_surface, _ = robust_bounds(local[under_palm, 2])
+    shallowest = first_surface + SHALLOWEST_INSERTION
+    deepest = min(first_surface + config.finger_depth - PALM_CLEARANCE, max(0.0, shallowest))
+
+    approach = rotation[:, 2]
+    if approach[2] < 0:  # moving down: stop before the fingertips reach the table
+        deepest = min(deepest, (middle[2] - MIN_TCP_HEIGHT) / -approach[2])
+
+    depths = np.linspace(min(shallowest, deepest), deepest, config.num_depths)
+    positions = [middle + depth * approach for depth in np.unique(depths)]
+    # The tolerance keeps the deepest top-down grasp despite rounding.
+    return [position for position in positions if position[2] >= MIN_TCP_HEIGHT - 1e-6]

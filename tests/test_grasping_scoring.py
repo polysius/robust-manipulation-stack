@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from test_grasping_clouds import box_cloud
 
 from robust_manipulation.config import GraspConfig
@@ -6,7 +7,10 @@ from robust_manipulation.data import GraspCandidate
 from robust_manipulation.grasping.pca_grasps import generate_candidates
 from robust_manipulation.grasping.scoring import (
     antipodal_score,
+    depth_below_top,
     estimate_normals,
+    footprint_fill,
+    off_center_distance,
     rank_candidates,
     robust_score,
 )
@@ -68,3 +72,36 @@ def test_ranking_orders_by_score_and_prefers_seen_contacts():
     assert len(ranked) == len(candidates)
     assert scores == sorted(scores, reverse=True)
     assert scores[0] > 0.8
+
+
+def _bottle():
+    """A wide box-shaped body with a narrow neck on top, like the mustard bottle."""
+    body = box_cloud((0.5, 0.0), (0.06, 0.08, 0.12), camera=None)
+    neck = box_cloud((0.5, 0.0), (0.03, 0.03, 0.06), camera=None) + [0.0, 0.0, 0.12]
+    return np.vstack([body, neck])
+
+
+def test_the_neck_of_a_bottle_fills_less_of_its_footprint_than_the_body():
+    cloud = _bottle()
+
+    assert footprint_fill(_grasp(z=0.17), cloud) < 0.3
+    assert footprint_fill(_grasp(z=0.09), cloud) == pytest.approx(1.0, abs=0.05)
+
+
+def test_off_center_distance_and_depth_are_measured_on_the_cloud():
+    cloud = box_cloud((0.5, 0.0), (0.06, 0.06, 0.06), camera=None)
+    grasp = GraspCandidate(position=np.array([0.53, 0.04, 0.05]), rotation=TOP_DOWN, width=0.06)
+
+    assert off_center_distance(grasp, cloud) == pytest.approx(0.05, abs=0.002)
+    assert depth_below_top(grasp, cloud) == pytest.approx(0.01, abs=0.001)
+    assert depth_below_top(_grasp(z=0.01), cloud) == pytest.approx(0.02)
+
+
+def test_with_one_view_ranking_prefers_the_deeper_centered_grasp():
+    cloud = box_cloud((0.5, 0.0), (0.06, 0.06, 0.06))  # no grasp can pass: the far side is unseen
+    shallow, deep = _grasp(z=0.055), _grasp(z=0.04)
+    aside = GraspCandidate(position=np.array([0.52, 0.0, 0.04]), rotation=TOP_DOWN, width=0.06)
+
+    ranked = rank_candidates([shallow, aside, deep], cloud, np.random.default_rng(0))
+
+    assert ranked[0].position == pytest.approx(deep.position)
