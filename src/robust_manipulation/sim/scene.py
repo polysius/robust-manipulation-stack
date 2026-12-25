@@ -20,6 +20,7 @@ import trimesh
 from robust_manipulation import assets
 from robust_manipulation.config import CameraConfig, StackConfig
 from robust_manipulation.sim import hulls
+from robust_manipulation.sim.imperfections import Imperfections, draw_imperfections
 
 COLLISION_GROUP = 3  # panda.xml's "collision" default class
 VISUAL_GROUP = 2
@@ -99,6 +100,7 @@ class Scene:
     # State after settling, so a trial can return to it.
     initial_qpos: np.ndarray = field(repr=False, default=None)
     initial_ctrl: np.ndarray = field(repr=False, default=None)
+    imperfections: Imperfections = field(default_factory=Imperfections)
 
     @property
     def arm_qpos_addresses(self) -> np.ndarray:
@@ -107,6 +109,11 @@ class Scene:
     @property
     def arm_qpos(self) -> np.ndarray:
         return self.data.qpos[self.arm_qpos_addresses].copy()
+
+    @property
+    def reported_arm_qpos(self) -> np.ndarray:
+        """What the joint encoders read, which is all the stack knows of the arm."""
+        return self.arm_qpos + self.imperfections.encoder_offset
 
     def reset(self) -> None:
         """Put the robot and every object back to the settled start state."""
@@ -184,11 +191,31 @@ def world_vertices(placement: ObjectPlacement) -> np.ndarray:
     return _local_vertices(placement) @ rotation.T + position
 
 
-def _add_table(spec: mujoco.MjSpec, config: StackConfig) -> None:
+def _place_on_true_table(
+    config: StackConfig, imperfections: Imperfections, position: np.ndarray, rotation: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """A pose given relative to the believed table, carried along to where the table really is."""
+    middle = np.array([*config.workspace.table_center[:2], 0.0])
+    tilt = imperfections.table_rotation
+    moved = tilt @ (position - middle) + middle + [0.0, 0.0, imperfections.table_height]
+    return moved, tilt @ rotation
+
+
+def _quat_of(rotation: np.ndarray) -> np.ndarray:
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, rotation.flatten())
+    return quat
+
+
+def _add_table(spec: mujoco.MjSpec, config: StackConfig, imperfections: Imperfections) -> None:
+    position, rotation = np.array(config.workspace.table_center), np.eye(3)
+    if imperfections.table_is_off:
+        position, rotation = _place_on_true_table(config, imperfections, position, rotation)
     spec.worldbody.add_geom(
         name="table",
         type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=config.workspace.table_center,
+        pos=position,
+        quat=_quat_of(rotation),
         size=config.workspace.table_half_size,
         group=COLLISION_GROUP,
         friction=_OBJECT_FRICTION,
@@ -283,6 +310,15 @@ def _robot_body_ids(model: mujoco.MjModel) -> frozenset[int]:
     return frozenset(i for i in range(model.nbody) if model.body_rootid[i] == model.body_rootid[root])
 
 
+def robot_hull_geoms(model: mujoco.MjModel, robot_body_ids: frozenset[int]) -> list[int]:
+    """The robot's collision geoms, whose hulls are what a camera renders of it (D4)."""
+    return [
+        g
+        for g in range(model.ngeom)
+        if model.geom_bodyid[g] in robot_body_ids and model.geom_group[g] == COLLISION_GROUP
+    ]
+
+
 def _settle(model: mujoco.MjModel, data: mujoco.MjData) -> None:
     for _ in range(int(_SETTLE_SECONDS / model.opt.timestep)):
         mujoco.mj_step(model, data)
@@ -300,8 +336,11 @@ def _park_arm(model: mujoco.MjModel, data: mujoco.MjData, arm_qpos) -> None:
         data.ctrl[model.actuator(f"actuator{number}").id] = value
 
 
-def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
-    """Compile the scene, park the arm at its start pose and let the objects settle."""
+def build_scene(spec: SceneSpec, config: StackConfig, rng: np.random.Generator | None = None) -> Scene:
+    """Compile the scene, park the arm at its start pose and let the objects settle.
+
+    With `rng`, the configured imperfections are drawn from it; without, the cell is perfect.
+    """
     names = [p.name for p in spec.placements]
     if len(set(names)) != len(names):
         raise ValueError(f"object names must be unique: {names}")
@@ -312,7 +351,10 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
     mjspec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     mjspec.option.impratio = 10.0
     _prepare_robot(mjspec)
-    _add_table(mjspec, config)
+    imperfections = Imperfections()
+    if rng is not None:
+        imperfections = draw_imperfections(rng, config.imperfections, len(config.camera.views()))
+    _add_table(mjspec, config, imperfections)
     for index, view in enumerate(config.camera.views()):
         _add_camera(mjspec, view, camera_name(index))
     for placement in spec.placements:
@@ -328,9 +370,9 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
         address = model.body(placement.name).jntadr[0]
         start = model.jnt_qposadr[address]
         position, rotation = _body_pose(placement)
-        quat = np.zeros(4)
-        mujoco.mju_mat2Quat(quat, rotation.flatten())
-        data.qpos[start : start + 7] = np.concatenate([position, quat])
+        if imperfections.table_is_off:
+            position, rotation = _place_on_true_table(config, imperfections, position, rotation)
+        data.qpos[start : start + 7] = np.concatenate([position, _quat_of(rotation)])
     _settle(model, data)
 
     body_ids = {name: model.body(name).id for name in names}
@@ -345,6 +387,7 @@ def build_scene(spec: SceneSpec, config: StackConfig) -> Scene:
         camera_id=model.camera(camera_name(0)).id,
         initial_qpos=data.qpos.copy(),
         initial_ctrl=data.ctrl.copy(),
+        imperfections=imperfections,
     )
 
 
