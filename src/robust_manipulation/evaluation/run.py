@@ -119,6 +119,18 @@ VARIANTS |= {
     ),
 }
 
+# The two together, so that no step reads the segmentation image to find the robot:
+# the fit is to the pixels the joint-state filter removed at the believed pose.
+_filtered_calibration = _with_camera(
+    self_calibrate=True, self_calibration_prior=True, joint_state_filter=True
+)
+VARIANTS |= {
+    "joint-state-filter-self-calibrated-robust": _filtered_calibration,
+    "joint-state-filter-self-calibrated-robust-realistic": lambda config: _filtered_calibration(
+        _with_imperfections(REALISTIC, self_calibrate=True)(config)
+    ),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
