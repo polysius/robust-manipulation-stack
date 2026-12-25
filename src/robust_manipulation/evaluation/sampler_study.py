@@ -79,8 +79,12 @@ SCENE_TYPES = {
 QUERIES = ("transit", "transfer")
 # Collision-free points used to look for the largest empty gap between roadmap nodes.
 GAP_PROBES = 5000
-# The rule: an improvement on this many scene types replaces uniform.
+# The rule: an improvement on this many scene types replaces uniform. D3 set the
+# rule before any data over its three scene types, so only those count. The post
+# scene came later, once the straight edge turned out to solve almost every query
+# in the others; it is reported beside them but cannot decide the verdict.
 SCENE_TYPES_NEEDED = 2
+RULE_SCENE_TYPES = ("open", "hidden", "narrow")
 # Budgets count collision checks (D3). The time limit is moved out of the way, so a
 # loaded machine cannot change which queries fail.
 UNREACHED_TIME_BUDGET = 3600.0
@@ -417,7 +421,8 @@ def _format_samplers(records: list[dict], runs: dict, share: float) -> str:
                 against_uniform = ["", "", "baseline"]
             else:
                 comparison = compare(baseline, sampler_runs, np.random.default_rng(0))
-                comparisons[sampler].append(comparison)
+                if scene_type in RULE_SCENE_TYPES:
+                    comparisons[sampler].append(comparison)
                 against_uniform = [*_describe_intervals(comparison), _rule_text(comparison)]
             rows.append(
                 [
@@ -427,7 +432,8 @@ def _format_samplers(records: list[dict], runs: dict, share: float) -> str:
                     *against_uniform,
                 ]
             )
-        parts.append(f"{scene_type}, end-bias share {share}\n{_format_table(rows)}")
+        note = "" if scene_type in RULE_SCENE_TYPES else " (exploratory, outside the rule)"
+        parts.append(f"{scene_type}, end-bias share {share}{note}\n{_format_table(rows)}")
 
     winners = [name for name, found in comparisons.items() if replaces_baseline(found)]
     verdict = f"{', '.join(winners)} qualifies to replace uniform" if winners else "uniform stays"
@@ -449,7 +455,8 @@ def _format_end_bias(runs: dict) -> str:
             continue
         with_bias, without = runs[scene_type, sampler, share], runs[scene_type, sampler, 0.0]
         comparison = compare(without, with_bias, np.random.default_rng(0))
-        comparisons[sampler].append(comparison)
+        if scene_type in RULE_SCENE_TYPES:
+            comparisons[sampler].append(comparison)
         rows.append(
             [
                 scene_type,

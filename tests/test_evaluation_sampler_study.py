@@ -134,6 +134,28 @@ def test_the_report_has_a_verdict_and_the_ablation():
     assert "End-bias ablation" in report
 
 
+def test_the_post_scene_is_reported_but_cannot_decide_the_verdict():
+    # Halton needs far fewer checks in open and post scenes: two scene types, but
+    # only open is one of the three D3 set the rule over.
+    def record(scene_type, seed, query, sampler, share):
+        checks = 40 + seed if sampler == "halton" else 400 + seed
+        return _query_record(seed, query, True, checks, sampler, share) | {"scene_type": scene_type}
+
+    records = [
+        record(scene_type, seed, query, sampler, share)
+        for scene_type in ("open", "post")
+        for seed in range(20)
+        for query in QUERIES
+        for sampler in SAMPLERS
+        for share in END_BIAS_SHARES
+    ]
+
+    report = format_report(records)
+
+    assert "post, end-bias share 0.25 (exploratory, outside the rule)" in report
+    assert "Verdict at end-bias share 0.25: uniform stays" in report
+
+
 def test_empty_gap_is_the_farthest_a_probe_gets_from_every_node():
     limits = np.array([[0.0, 2.0], [0.0, 2.0]])
     planner = LazyPRM(limits, sampler=None, config=PlannerConfig())
