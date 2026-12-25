@@ -492,7 +492,7 @@ For D3, both reviewers chose the joint-space sampler, both read D2's phases as t
 
 ### Rerunning the paired comparisons
 
-Every gain, loss and McNemar p-value from "Third evaluation" on can be recomputed from the result files with `python -m robust_manipulation.evaluation.compare` (commit 330eaf7). It pairs two variants' trials by scene type and seed, pools the files it is given, refuses two records of one trial that disagree, and lists the seeds gained and lost. The result files are not committed; these are the inputs that reproduce the figures above.
+The gains, losses and McNemar p-values between two variants run on the same seeds can be recomputed from the result files with `python -m robust_manipulation.evaluation.compare` (commit 330eaf7). It does not compare one variant across two code versions, such as the reruns in "Third evaluation", since it pairs trials by variant name and refuses two records of one trial that disagree. It pairs two variants' trials by scene type and seed, pools the files it is given, refuses two records of one trial that disagree, and lists the seeds gained and lost. The result files are not committed; these are the inputs that reproduce the figures above.
 
 | Claim | Files under `results/` | `--baseline`, `--variant` |
 |---|---|---|
@@ -505,7 +505,7 @@ Every gain, loss and McNemar p-value from "Third evaluation" on can be recompute
 | The same over 100 beside seeds: 57 against 49, 8 and 0 (the `beside` row) | those two and `heldout-beside/beside-100.jsonl` | `default`, `fingers-in-unknown` |
 | Regrasp with fresh noise: 4 gained, none lost, p 0.13 | `eval-sixth.jsonl`, `regrasp/fresh-noise-rerun.jsonl` | `default`, `regrasp` |
 
-The regrasp rerun holds only the 22 trials that retried, so the tool reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
+The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
 
 ## Sources
 

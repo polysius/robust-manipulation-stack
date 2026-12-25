@@ -59,13 +59,27 @@ def bootstrap_interval(
             rng.choice(first, size=len(first)), rng.choice(second, size=len(second))
         )
     tail = (1 - level) / 2 * 100
-    percentiles = [tail, 100 - tail]
-    # Interpolating between two infinite resamples computes inf - inf, which is
-    # nan; the interval end there is that infinity, which the nearest rank gives.
+    return linear_percentile(values, tail), linear_percentile(values, 100 - tail)
+
+
+def linear_percentile(values: np.ndarray, percentile: float) -> float:
+    """numpy's default (linear) percentile, kept well defined among infinite values.
+
+    numpy interpolates between two neighboring values a and b as a + (b - a) * t,
+    which is nan when either is infinite (an IQR ratio over a resample with no
+    spread). Linear interpolation itself gives a there when t is 0, and
+    otherwise the infinite neighbor.
+    """
     with np.errstate(invalid="ignore"):
-        ends = np.percentile(values, percentiles)
-    ends = np.where(np.isnan(ends), np.percentile(values, percentiles, method="nearest"), ends)
-    return float(ends[0]), float(ends[1])
+        value = float(np.percentile(values, percentile))
+    if not np.isnan(value):
+        return value
+    ordered = np.sort(values)
+    position = (len(ordered) - 1) * percentile / 100
+    below, above = ordered[int(np.floor(position))], ordered[int(np.ceil(position))]
+    if position == np.floor(position):
+        return float(below)
+    return float(below if np.isinf(below) else above)
 
 
 def median_difference(first: np.ndarray, second: np.ndarray) -> float:

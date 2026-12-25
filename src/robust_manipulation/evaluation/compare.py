@@ -19,6 +19,7 @@ from pathlib import Path
 from robust_manipulation.evaluation.stats import exact_mcnemar_p
 
 Key = tuple[str, int]  # (scene type, seed)
+REQUIRED_FIELDS = ("scene_type", "seed", "outcome")
 Trials = dict[Key, dict]  # one variant's records
 
 
@@ -27,19 +28,23 @@ def read_trials(paths: list[Path], variants: list[str]) -> tuple[dict[str, Trial
 
     A trial may appear twice when the files overlap. Repeats that agree are
     dropped. Repeats that disagree raise ValueError, because keeping either one
-    would make the numbers depend on the order of the files.
+    would make the numbers depend on the order of the files. So does a line that
+    is not a trial record, naming the file and line.
     """
     trials: dict[str, Trials] = {variant: {} for variant in variants}
     sources: dict[tuple[str, Key], Path] = {}
     dropped = 0
     for path in paths:
-        for line in path.read_text().splitlines():
-            if not line:
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            if not line.strip():
                 continue
-            record = json.loads(line)
+            record = _parse_record(line, f"{path}:{number}")
             variant = record.get("variant")
             if variant not in trials:
                 continue
+            missing = [field for field in REQUIRED_FIELDS if field not in record]
+            if missing:
+                raise ValueError(f"{path}:{number}: record of variant {variant} has no {', '.join(missing)}")
             key = (record["scene_type"], record["seed"])
             earlier = trials[variant].get(key)
             if earlier is None:
@@ -56,6 +61,16 @@ def read_trials(paths: list[Path], variants: list[str]) -> tuple[dict[str, Trial
         if not found:
             raise ValueError(f"no records of variant {variant} in {', '.join(map(str, paths))}")
     return trials, dropped
+
+
+def _parse_record(line: str, where: str) -> dict:
+    try:
+        record = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{where}: not JSON ({error.msg})") from error
+    if not isinstance(record, dict):
+        raise ValueError(f"{where}: not a trial record")
+    return record
 
 
 def _result(record: dict) -> tuple[str, bool]:
@@ -158,14 +173,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--baseline", required=True, help="variant to compare against")
     parser.add_argument("--variant", required=True, help="variant being judged")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.baseline == args.variant:
+        parser.error("--baseline and --variant name the same variant")
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     try:
         trials, dropped = read_trials(args.files, [args.baseline, args.variant])
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         sys.exit(f"error: {error}")
     report = {
         "baseline": args.baseline,

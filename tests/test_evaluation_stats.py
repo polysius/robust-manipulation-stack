@@ -7,6 +7,7 @@ from robust_manipulation.evaluation.stats import (
     bootstrap_interval,
     exact_mcnemar_p,
     iqr_ratio,
+    linear_percentile,
     median_difference,
     wilson_interval,
 )
@@ -46,6 +47,23 @@ def test_an_interval_end_among_infinite_resamples_is_infinite_not_nan():
         warnings.simplefilter("error")
         low, high = bootstrap_interval(spread, np.ones(50), iqr_ratio, rng, resamples=500)
     assert low == high == float("inf")
+
+
+@pytest.mark.parametrize(
+    "values, percentile, expected",
+    [
+        # Halfway between a finite value and an infinite one: numpy says nan.
+        ([0.1, 0.5, np.inf, np.inf], 50, np.inf),
+        # Exactly on a finite value whose neighbor is infinite: numpy says nan.
+        ([0.1, 0.5, 0.7, np.inf, np.inf], 50, 0.7),
+        # Between two infinite values.
+        ([0.1, np.inf, np.inf, np.inf], 80, np.inf),
+        # All finite: numpy's own answer.
+        ([1.0, 2.0, 3.0, 4.0], 50, 2.5),
+    ],
+)
+def test_linear_percentile_stays_defined_among_infinite_values(values, percentile, expected):
+    assert linear_percentile(np.array(values), percentile) == expected
 
 
 def test_exact_mcnemar_matches_hand_computed_values():

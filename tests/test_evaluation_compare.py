@@ -116,3 +116,33 @@ def test_a_variant_with_no_records_is_an_error(tmp_path):
 
     with pytest.raises(SystemExit, match="no records of variant new"):
         main([results, "--baseline", "default", "--variant", "new"])
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ('{"variant": "new", "scene_type": "open", "outcome": "success"}', "has no seed"),
+        ('{"variant": "new", "scene_type": "open", "seed": 0}', "has no outcome"),
+        ("null", "not a trial record"),
+        ("{not json", "not JSON"),
+    ],
+)
+def test_a_malformed_line_is_an_error_that_names_the_file_and_line(tmp_path, line, message):
+    path = tmp_path / "broken.jsonl"
+    path.write_text(json.dumps(_record("default", "open", 0, "success")) + "\n" + line + "\n")
+    with pytest.raises(SystemExit) as stopped:
+        main([str(path), "--baseline", "default", "--variant", "new"])
+    assert f"{path}:2" in str(stopped.value) and message in str(stopped.value)
+
+
+def test_a_missing_file_is_an_error(tmp_path):
+    with pytest.raises(SystemExit) as stopped:
+        main([str(tmp_path / "absent.jsonl"), "--baseline", "default", "--variant", "new"])
+    assert "absent.jsonl" in str(stopped.value)
+
+
+def test_comparing_a_variant_with_itself_is_refused(tmp_path):
+    path = _write(tmp_path / "a.jsonl", [_record("default", "open", 0, "success")])
+    with pytest.raises(SystemExit):
+        main([path, "--baseline", "default", "--variant", "default"])
+
