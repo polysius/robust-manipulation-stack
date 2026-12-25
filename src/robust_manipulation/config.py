@@ -117,9 +117,26 @@ class GraspConfig:
 
 
 @dataclass
+class RegraspConfig:
+    """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
+
+    max_attempts: int = 1
+    # Meters between the fingers at or below which they hold nothing: closed on air
+    # they meet, and the thinnest wall in the object set (the mug's) is thicker.
+    empty_width: float = 0.002
+    # A new candidate this close to a failed one, in TCP position and in both the
+    # approach and closing directions, is skipped: the calibration error is still
+    # the same, so nearly the same grasp would fail the same way. The angle takes in
+    # the generator's neighboring tilts and rolls, which step by 15 degrees.
+    skip_distance: float = 0.02
+    skip_angle_degrees: float = 20.0
+
+
+@dataclass
 class StackConfig:
     workspace: WorkspaceConfig = field(default_factory=WorkspaceConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
     map: MapConfig = field(default_factory=MapConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
+    regrasp: RegraspConfig = field(default_factory=RegraspConfig)
