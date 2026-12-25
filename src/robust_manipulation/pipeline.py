@@ -48,6 +48,7 @@ from robust_manipulation.mapping import (
     target_shadow_mask,
     transfer_free_mask,
 )
+from robust_manipulation.mapping.registration import register_frames
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.prm import LazyPRM
 from robust_manipulation.planning.robot_model import PandaModel
@@ -245,6 +246,10 @@ def sense(scene, config: StackConfig, rng: np.random.Generator) -> Perception:
         _capture_view(scene, view_config, view, view_rng)
         for view, (view_config, view_rng) in enumerate(zip(views, view_rngs))
     ]
+    # Each camera has its own calibration error, so the extra ones are aligned to
+    # the primary camera before their frames reach the map.
+    primary = view_frames[0]
+    view_frames[1:] = [register_frames(extra, primary, config.workspace) for extra in view_frames[1:]]
     frames = [frame for captured in view_frames for frame in captured]
     for frame in frames:
         occupancy.insert(frame, max_range=config.camera.max_range)

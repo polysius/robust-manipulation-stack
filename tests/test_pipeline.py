@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from robust_manipulation import pipeline
 from robust_manipulation.config import StackConfig
 from robust_manipulation.evaluation.run import VARIANTS, format_summary, summarize
 from robust_manipulation.pipeline import run_trial, sense
@@ -71,6 +72,25 @@ def test_a_second_view_leaves_the_primary_cameras_images_and_the_trial_stream_al
         np.testing.assert_array_equal(alone.depth, paired.depth)
     assert len(two.camera_positions) == 2
     assert len(two.view_target_points[1]) > 0
+
+
+@pytest.mark.sim
+def test_only_extra_cameras_are_registered(monkeypatch):
+    spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
+    registered = []
+
+    def record(moving, reference, workspace):
+        registered.append((moving, reference))
+        return moving
+
+    monkeypatch.setattr(pipeline, "register_frames", record)
+    for variant, expected_calls in (("default", 0), ("two-views", 1)):
+        config = VARIANTS[variant](StackConfig())
+        perception = sense(build_scene(spec, config), config, np.random.default_rng(3))
+        assert len(registered) == expected_calls
+    moving, reference = registered[0]
+    assert reference == perception.frames[: config.camera.frames]
+    assert moving == perception.frames[config.camera.frames :]
 
 
 def test_summary_counts_outcomes_and_oracle_runs():
