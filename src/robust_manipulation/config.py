@@ -1,0 +1,104 @@
+"""Every tunable number in one place, grouped by module.
+
+Defaults follow docs/decisions.md. The switches that D1 to D3 ask evaluation
+to ablate (unknown policy, D2's rules, the sampler, the pre-grasp share) live
+here so a trial can flip them without touching code.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class WorkspaceConfig:
+    """The box the map covers (D2's cell model): the Panda's reach around its base."""
+
+    box_min: tuple[float, float, float] = (-0.30, -0.80, -0.05)
+    box_max: tuple[float, float, float] = (1.00, 0.80, 1.20)
+    # The table, as a box: center and half sizes. Its top is at z = 0.
+    table_center: tuple[float, float, float] = (0.55, 0.0, -0.02)
+    table_half_size: tuple[float, float, float] = (0.40, 0.60, 0.02)
+
+
+@dataclass
+class CameraConfig:
+    """A fixed depth camera looking at the table from the far side (D1, D2)."""
+
+    position: tuple[float, float, float] = (1.45, 0.0, 0.80)
+    target: tuple[float, float, float] = (0.50, 0.0, 0.0)
+    fovy_degrees: float = 58.0  # vertical field of view, close to a RealSense D435 depth stream
+    width: int = 640
+    height: int = 480
+    min_range: float = 0.10
+    max_range: float = 2.50
+    # Axial noise: sigma = base + quadratic * (depth - reference)^2, a Kinect-style fit (D4).
+    noise_base: float = 0.0012
+    noise_quadratic: float = 0.0019
+    noise_reference_depth: float = 0.40
+    dropout_fraction: float = 0.01
+    quantization: float = 0.002
+    frames: int = 5  # D1: a fixed frame count, so the map's evidence is comparable across trials
+    # Mixed pixels at depth edges: a share of pixels next to a depth jump take a value in between.
+    edge_artifact_fraction: float = 0.3
+    edge_jump: float = 0.03  # meters of depth change that count as an edge
+    # Camera pose error drawn once per trial (D4 red team): the largest real error for a fixed camera.
+    extrinsic_position_sigma: float = 0.005
+    extrinsic_rotation_sigma_degrees: float = 0.5
+
+
+@dataclass
+class MapConfig:
+    """OctoMap parameters (its defaults) and the D1 and D2 switches."""
+
+    resolution: float = 0.01
+    prob_hit: float = 0.7
+    prob_miss: float = 0.4
+    clamp_min: float = 0.1192
+    clamp_max: float = 0.971
+    occupancy_threshold: float = 0.5  # D1 v1
+    unknown_policy: str = "occupied"  # D2: "occupied" or "free"
+    robot_filter: bool = True  # D2 rule: free the robot's padded body at the start state
+    cell_model: bool = True  # D2 rule: static cell model, out-of-view space free
+    grasp_exception: bool = True  # D2 exception: fingers may enter the target's shadow
+    link_padding: float = 0.01  # D1: meters added to every collision sphere
+
+
+@dataclass
+class PlannerConfig:
+    """The joint-space PRM and its samplers (D3). Every sampler uses the same node-check policy."""
+
+    sampler: str = "uniform"  # "uniform", "cell" or "halton"
+    num_samples: int = 2000
+    k_neighbors: int = 12
+    # Samples drawn near each query's start and goal (the pre-grasp and post-lift ends), per query (D3).
+    end_bias_share: float = 0.25
+    end_bias_sigma: float = 0.15  # radians
+    edge_step: float = 0.03  # radians, largest joint change between collision checks on an edge
+    cell_retries: int = 5  # draws per cell; the sampler logs each cell's free fraction
+    # Budgets count collision checks, not seconds, so results do not depend on machine load.
+    max_collision_checks: int = 200_000  # per query
+    time_budget: float = 60.0  # seconds per query, a safety stop only
+    seed: int = 0
+
+
+@dataclass
+class GraspConfig:
+    """PCA grasp candidates around the target's principal axes."""
+
+    max_opening: float = 0.08  # Panda hand stroke
+    finger_depth: float = 0.04  # how far the fingertips reach past the TCP along the approach
+    downsample_voxel: float = 0.005  # even out point density before PCA (reframe, OBBTree)
+    num_rolls: int = 4
+    num_depths: int = 3
+    num_approach_tilts: int = 3
+    pregrasp_distance: float = 0.10
+
+
+@dataclass
+class StackConfig:
+    workspace: WorkspaceConfig = field(default_factory=WorkspaceConfig)
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    map: MapConfig = field(default_factory=MapConfig)
+    planner: PlannerConfig = field(default_factory=PlannerConfig)
+    grasp: GraspConfig = field(default_factory=GraspConfig)

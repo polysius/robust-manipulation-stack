@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robust-manipulation"
+version = "0.1.0"
+description = "Occupancy map, joint-space PRM and PCA grasps for tabletop pick-and-place under uncertainty, evaluated in MuJoCo."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mujoco==4.2.0",
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "octomap-python==1.10.0.0",
+    "trimesh>=4.0",
+]
+
+[project.optional-dependencies]
+# Offline convex decomposition of concave YCB meshes (D4).
+assets = ["coacd==1.0.14"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+# Tests import the package from this checkout's src/, so each git worktree tests its own code.
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "sim: needs MuJoCo with headless rendering and the fetched assets",
+]

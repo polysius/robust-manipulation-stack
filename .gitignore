@@ -1,2 +1,11 @@
 # pstack's watch-pr script runs `bun install` inside .claude/skills/poteto-mode/scripts/.
 node_modules/
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Evaluation output
+results/
