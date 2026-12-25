@@ -2,7 +2,7 @@
 
 Answers to open questions 1 and 3 from the README. Both decide how the occupancy map talks to the PRM planner, which has to be settled before either module is written.
 
-Status: proposed on 2026-12-25. The owner accepts or overrides each one.
+Status: D1 and D2 accepted by the owner on 2026-12-25.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. Both decisions assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
 
