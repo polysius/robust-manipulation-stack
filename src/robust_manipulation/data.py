@@ -58,6 +58,12 @@ class SensorFrame:
     points: np.ndarray  # (N, 3) world-frame points, robot removed
     point_body_ids: np.ndarray  # (N,) int32 body id of each point
     arm_qpos: np.ndarray  # (7,) arm joint state when the image was taken
+    # Endpoints of rays that clear space but mark no hit. The robot filter drops
+    # the points on the robot and on a held object, yet the space in front of
+    # them was still seen. Pixels with no return go here too, placed at the
+    # camera's max range, which is right in simulation; a real camera decides
+    # for itself whether a missing return means empty space.
+    free_ray_endpoints: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
 
 
 @dataclass

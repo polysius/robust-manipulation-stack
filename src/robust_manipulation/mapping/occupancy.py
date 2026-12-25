@@ -32,18 +32,70 @@ class OccupancyMap:
         self._origin, self._shape = _grid_over_box(workspace_config, map_config.resolution)
 
     def insert(self, frame: SensorFrame, max_range: float = CameraConfig.max_range) -> None:
-        """Integrate one depth image; each ray clears free space up to its hit point.
+        """Integrate one depth image.
 
-        OctoMap updates each voxel at most once per call, and a hit wins over a
-        miss, so evidence accumulates per frame and not per ray. Pixels without
-        a depth return carry no points and therefore clear nothing.
+        Follows OctoMap's own insertPointCloud rules: each voxel gets at most
+        one update per frame, a hit wins over a miss, and a ray longer than
+        max_range only clears up to max_range. Evidence therefore accumulates
+        per frame, not per ray, which is what D1's numbers assume.
+
+        The rays are traced here instead of in insertPointCloud because some
+        rays must clear space without marking a hit (frame.free_ray_endpoints:
+        the robot, a held object, pixels with no return), and OctoMap has no
+        call for that.
         """
-        self._tree.insertPointCloud(
-            np.asarray(frame.points, dtype=np.float64),
-            np.asarray(frame.camera_position, dtype=np.float64),
-            maxrange=max_range,
+        origin = np.asarray(frame.camera_position, dtype=np.float64)
+        points = _one_point_per_voxel(np.asarray(frame.points, dtype=np.float64), self.resolution)
+        ranges = np.linalg.norm(points - origin, axis=1)
+        hits = points[ranges <= max_range]
+        beyond_range = points[ranges > max_range]
+
+        clear_only = np.asarray(frame.free_ray_endpoints, dtype=np.float64).reshape(-1, 3)
+        clear_only = _one_point_per_voxel(np.vstack([clear_only, beyond_range]), self.resolution)
+
+        hit_keys = _voxel_keys(hits, self.resolution)
+        free_keys = np.vstack(
+            [
+                self._keys_along_rays(origin, hits, max_range, stop_short=0.0),
+                # Stop one voxel short, so the surface that ended the ray is not cleared.
+                self._keys_along_rays(origin, clear_only, max_range, stop_short=self.resolution),
+            ]
         )
+        free_keys = _unique_rows(free_keys)
+        free_keys = free_keys[~_rows_in(free_keys, hit_keys)]
+
+        self._tree.updateNodes(self._key_centers(free_keys), False, True)
+        self._tree.updateNodes(self._key_centers(hit_keys), True, True)
+        self._tree.updateInnerOccupancy()
         self.revision += 1
+
+    def _keys_along_rays(
+        self, origin: np.ndarray, endpoints: np.ndarray, max_range: float, stop_short: float
+    ) -> np.ndarray:
+        """Unique voxel keys the rays from origin pass through before their end.
+
+        Samples every half voxel, which can skip a voxel the ray only grazes at
+        a corner; such a voxel stays unknown, which errs toward blocking.
+        """
+        step = self.resolution / 2
+        keys = [np.zeros((0, 3), dtype=np.int64)]
+        for chunk in np.array_split(endpoints, max(1, len(endpoints) // 2000)):
+            if len(chunk) == 0:
+                continue
+            vectors = chunk - origin
+            lengths = np.linalg.norm(vectors, axis=1)
+            directions = vectors / lengths[:, None]
+            # The hit voxel itself is removed later; stopping half a step early keeps
+            # rounding from sampling past the endpoint.
+            stops = np.minimum(lengths, max_range) - stop_short - step / 2
+            distances = np.arange(0.0, stops.max() + step, step)
+            samples = origin + directions[:, None, :] * distances[None, :, None]
+            inside = distances[None, :] < stops[:, None]
+            keys.append(_unique_rows(_voxel_keys(samples[inside], self.resolution)))
+        return _unique_rows(np.vstack(keys))
+
+    def _key_centers(self, keys: np.ndarray) -> np.ndarray:
+        return (keys + 0.5) * self.resolution
 
     def to_voxel_grid(self) -> VoxelGrid:
         """The state and probability of every voxel in the workspace box."""
@@ -90,6 +142,39 @@ class OccupancyMap:
             upper[overlaps].tolist(),
             np.array(values)[overlaps].tolist(),
         )
+
+
+def _voxel_keys(points: np.ndarray, resolution: float) -> np.ndarray:
+    """Integer voxel coordinates; OctoMap's voxel boundaries sit at multiples of the resolution."""
+    return np.floor(np.asarray(points).reshape(-1, 3) / resolution).astype(np.int64)
+
+
+def _one_point_per_voxel(points: np.ndarray, resolution: float) -> np.ndarray:
+    """Keep one point per voxel. A voxel takes one update per frame anyway, so
+    the extra points only cost ray tracing time."""
+    if len(points) == 0:
+        return points.reshape(0, 3)
+    _, first = np.unique(_voxel_keys(points, resolution), axis=0, return_index=True)
+    return points[np.sort(first)]
+
+
+def _unique_rows(keys: np.ndarray) -> np.ndarray:
+    if len(keys) == 0:
+        return keys.reshape(0, 3)
+    return np.unique(keys, axis=0)
+
+
+def _rows_in(keys: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """Mask of the rows of keys that also appear in other."""
+    if len(keys) == 0 or len(other) == 0:
+        return np.zeros(len(keys), dtype=bool)
+    return np.isin(_row_ids(keys), _row_ids(other))
+
+
+def _row_ids(keys: np.ndarray) -> np.ndarray:
+    """View each (i, j, k) row as one opaque value, so whole rows compare at once."""
+    keys = np.ascontiguousarray(keys, dtype=np.int64)
+    return keys.view(np.dtype((np.void, keys.dtype.itemsize * 3))).ravel()
 
 
 def _grid_over_box(
