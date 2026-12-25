@@ -11,7 +11,7 @@ The package is `src/robust_manipulation`:
 - `sim/` builds the scene (Panda from MuJoCo Menagerie, YCB objects on a table), renders noisy depth, executes joint paths with friction grasps and answers ground-truth collision queries.
 - `mapping/` is the OctoMap occupancy map (D1), the collision grids that apply D2's rules for unknown space, registration of extra cameras to the first, and an optional correction of each camera's pose against the table and the robot's own body.
 - `grasping/` segments the target, builds grasp candidates from the principal axes of its points, scores them and keeps the reachable ones.
-- `planning/` is the robot's sphere model, the grid collision checker, the samplers (D3) and the lazy PRM.
+- `planning/` is the robot's sphere model, the grid collision checker, the samplers (D3), the lazy PRM, and the joint waypoints that carry the hand along a straight line.
 - `guarded_approach.py` brings the hand down a straight line and shifts it when a finger touches something early; `regrasp.py` optionally detects a failed grasp from the finger opening and tries again.
 - `pipeline.py` runs one trial from sensing to lifting. `evaluation/` runs many trials and reports success with confidence intervals, collisions, and D1's false-free and false-blocked counts.
 
@@ -39,13 +39,13 @@ Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is se
 .venv/bin/python -m pytest -q
 ```
 
-GitHub Actions runs the suite on pushes to `main` and `claude/**` branches and on pull requests into `main`. It caches the fetched assets, so only a change to how they are fetched downloads them again.
+GitHub Actions runs the suite on pushes to `main` and `claude/**` branches and on pull requests into `main`. It caches the fetched assets under a key built from `scripts/fetch_assets.py`, `src/robust_manipulation/assets.py` and `pyproject.toml`, so a change to any of them fetches again. GitHub keeps caches per branch: a new branch or pull request reuses the one `main` saved under the same key, and fetches again when `main` has none.
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
 ```
 
-The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy and its fingers-only loosening, D1's occupancy thresholds, D3's samplers, a second camera, camera self-calibration, regrasping and the grasp module's baselines; `--help` lists them. `--first-seed` moves to seeds the earlier runs did not use.
+The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy and its fingers-only loosening, D1's occupancy thresholds, D3's samplers, a second camera, camera self-calibration, regrasping and the grasp module's baselines; `--help` lists them. `--first-seed N` starts at seed N instead of 0, which is how the held-out runs used seeds the earlier runs did not.
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
