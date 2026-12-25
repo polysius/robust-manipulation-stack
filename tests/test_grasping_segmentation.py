@@ -2,7 +2,11 @@ import numpy as np
 from test_grasping_clouds import box_cloud
 
 from robust_manipulation.data import CameraIntrinsics, SensorFrame
-from robust_manipulation.grasping.segmentation import segment_target, target_points_from_labels
+from robust_manipulation.grasping.segmentation import (
+    segment_target,
+    segment_target_mask,
+    target_points_from_labels,
+)
 
 
 def _scene():
@@ -28,6 +32,17 @@ def test_removes_table_and_picks_cluster_by_hint_or_size():
 def test_empty_table_gives_no_points():
     table, _, _ = _scene()
     assert segment_target(table).shape == (0, 3)
+
+
+def test_the_mask_picks_the_same_points_and_spans_the_whole_cloud():
+    table, big, small = _scene()
+    points = np.vstack([table, big, small])
+    hint = np.array([0.5, -0.15, 0.03])
+
+    mask = segment_target_mask(points, hint=hint)
+
+    assert mask.shape == (len(points),) and not mask[: len(table)].any()
+    np.testing.assert_array_equal(points[mask], segment_target(points, hint=hint))
 
 
 def test_label_segmenter_selects_the_body():
