@@ -8,6 +8,7 @@ from robust_manipulation.data import CameraIntrinsics, VoxelGrid, VoxelState
 from robust_manipulation.mapping import (
     CameraFrustum,
     build_collision_grid,
+    count_freed_voxels,
     target_shadow_mask,
     transfer_free_mask,
 )
@@ -110,6 +111,36 @@ def test_robot_filter_frees_the_spheres_but_not_the_cell():
 
     low = build(voxels, robot_free_spheres=sphere_at(voxels, (20, 20, 5)))
     assert low.blocked[20, 20, 4] and not low.blocked[20, 20, 5]
+
+
+def count_freed(voxels, config=MapConfig(), **kwargs):
+    return count_freed_voxels(voxels, config, WORKSPACE, make_frustum(), **kwargs)
+
+
+def test_rule_counts_match_what_each_rule_frees_in_the_grid():
+    voxels = make_voxels(VoxelState.UNKNOWN)
+    spheres = sphere_at(voxels, IN_VIEW)
+    counts = count_freed(voxels, robot_free_spheres=spheres)
+
+    no_rules = build(voxels, MapConfig(cell_model=False, robot_filter=False))
+    with_rules = build(voxels, robot_free_spheres=spheres)
+    above_table = np.s_[:, :, 5:]
+    freed = no_rules.blocked[above_table] & ~with_rules.blocked[above_table]
+    assert sum(counts.values()) == freed.sum()
+    assert all(count > 0 for count in counts.values())
+
+
+def test_rule_counts_skip_what_the_cell_blocks_and_rules_that_are_off():
+    voxels = make_voxels()
+    voxels.states[BELOW_TABLE] = VoxelState.OCCUPIED
+    low = count_freed(voxels, robot_free_spheres=sphere_at(voxels, BELOW_TABLE, radius=0.005))
+    assert low == {"table_column": 0, "out_of_frustum": 0, "robot_filter": 0}
+
+    unknown = make_voxels(VoxelState.UNKNOWN)
+    free_policy = count_freed(unknown, MapConfig(unknown_policy="free"))
+    assert set(free_policy.values()) == {0}
+    switched_off = MapConfig(cell_model=False, robot_filter=False)
+    assert set(count_freed(unknown, switched_off, robot_free_spheres=sphere_at(unknown, IN_VIEW)).values()) == {0}
 
 
 def test_grasp_exception_applies_to_fingers_only_and_never_to_the_cell():

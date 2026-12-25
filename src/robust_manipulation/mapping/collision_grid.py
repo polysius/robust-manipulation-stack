@@ -128,6 +128,36 @@ def transfer_free_mask(
     return _voxels_containing(voxels, target_points) | shadow_mask
 
 
+def count_freed_voxels(
+    voxels: VoxelGrid,
+    map_config: MapConfig,
+    workspace_config: WorkspaceConfig,
+    camera_frustum: CameraFrustum,
+    robot_free_spheres: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, int]:
+    """How many voxels each of D2's rules frees in `build_collision_grid`.
+
+    A voxel counts once: the cell model's two rules come first, so the robot
+    filter counts only what would still block without it. Voxels below the table
+    top never count, because the cell model blocks them whatever else applies.
+    """
+    beside_table, out_of_view = _unknown_freed_by_cell_model(
+        voxels, map_config, workspace_config, camera_frustum
+    )
+    cell = np.zeros(voxels.shape, dtype=bool)
+    if map_config.cell_model:
+        cell = _cell_model_mask(voxels, workspace_config)
+
+    filtered = np.zeros(voxels.shape, dtype=bool)
+    if map_config.robot_filter and robot_free_spheres is not None:
+        blocked = voxels.states == VoxelState.OCCUPIED
+        blocked |= _blocking_unknown(voxels, map_config, workspace_config, camera_frustum)
+        filtered = blocked & _sphere_mask(voxels, *robot_free_spheres)
+
+    freed = {"table_column": beside_table, "out_of_frustum": out_of_view, "robot_filter": filtered}
+    return {rule: int(np.count_nonzero(mask & ~cell)) for rule, mask in freed.items()}
+
+
 def _blocking_unknown(
     voxels: VoxelGrid,
     map_config: MapConfig,
@@ -140,16 +170,37 @@ def _blocking_unknown(
     if map_config.unknown_policy != "occupied":
         raise ValueError(f"unknown_policy must be 'occupied' or 'free': {map_config.unknown_policy}")
 
+    beside_table, out_of_view = _unknown_freed_by_cell_model(
+        voxels, map_config, workspace_config, camera_frustum
+    )
+    return (voxels.states == VoxelState.UNKNOWN) & ~beside_table & ~out_of_view
+
+
+def _unknown_freed_by_cell_model(
+    voxels: VoxelGrid,
+    map_config: MapConfig,
+    workspace_config: WorkspaceConfig,
+    camera_frustum: CameraFrustum,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The unknown voxels the cell model frees: beside the table's column, and
+    inside the column but out of the camera's view.
+
+    The cell model assumes clutter only sits on the table, so unknown space can
+    hide an obstacle only above the table. Elsewhere the model is trusted: out of
+    view, and in the shadow the robot's base casts behind itself.
+    """
+    nothing = np.zeros(voxels.shape, dtype=bool)
+    # Treating unknown space as free leaves these rules nothing to do.
+    if not map_config.cell_model or map_config.unknown_policy == "free":
+        return nothing, nothing.copy()
+
     unknown = voxels.states == VoxelState.UNKNOWN
-    if map_config.cell_model:
-        # The cell model assumes clutter only sits on the table, so unknown space
-        # can hide an obstacle only above the table. Elsewhere the model is trusted:
-        # out of view, and in the shadow the robot's base casts behind itself.
-        unknown &= _table_column_mask(voxels, workspace_config)
-        indices = np.argwhere(unknown)
-        unseen = indices[~camera_frustum.contains(voxels.centers_of(indices))]
-        unknown[tuple(unseen.T)] = False
-    return unknown
+    column = _table_column_mask(voxels, workspace_config)
+    indices = np.argwhere(unknown & column)
+    unseen = indices[~camera_frustum.contains(voxels.centers_of(indices))]
+    out_of_view = nothing.copy()
+    out_of_view[tuple(unseen.T)] = True
+    return unknown & ~column, out_of_view
 
 
 def _table_column_mask(voxels: VoxelGrid, workspace: WorkspaceConfig) -> np.ndarray:
