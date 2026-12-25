@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -33,3 +35,13 @@ def test_iqr_ratio_of_a_scaled_sample_is_the_scale():
     values = np.arange(100.0)
     assert iqr_ratio(3 * values, values) == pytest.approx(3.0)
     assert iqr_ratio(values, np.ones(10)) == float("inf")
+
+
+def test_an_interval_end_among_infinite_resamples_is_infinite_not_nan():
+    # A constant baseline has no spread, so every resample's IQR ratio is infinite.
+    rng = np.random.default_rng(0)
+    spread = rng.normal(size=50)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = bootstrap_interval(spread, np.ones(50), iqr_ratio, rng, resamples=500)
+    assert low == high == float("inf")

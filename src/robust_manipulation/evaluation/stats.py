@@ -42,8 +42,13 @@ def bootstrap_interval(
             rng.choice(first, size=len(first)), rng.choice(second, size=len(second))
         )
     tail = (1 - level) / 2 * 100
-    low, high = np.percentile(values, [tail, 100 - tail])
-    return float(low), float(high)
+    percentiles = [tail, 100 - tail]
+    # Interpolating between two infinite resamples computes inf - inf, which is
+    # nan; the interval end there is that infinity, which the nearest rank gives.
+    with np.errstate(invalid="ignore"):
+        ends = np.percentile(values, percentiles)
+    ends = np.where(np.isnan(ends), np.percentile(values, percentiles, method="nearest"), ends)
+    return float(ends[0]), float(ends[1])
 
 
 def median_difference(first: np.ndarray, second: np.ndarray) -> float:
