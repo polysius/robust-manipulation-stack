@@ -119,6 +119,27 @@ def robot_surface(
     For evaluation, `imperfections` can make this model differ from the robot
     that is rendered.
     """
+    hull_meshes = posed_robot_hulls(model, robot_body_ids, arm_qpos, finger_qpos, imperfections)
+
+    rng = np.random.default_rng(_SAMPLING_SEED)
+    points, normals = [], []
+    for index, mesh in enumerate(hull_meshes):
+        count = max(int(mesh.area * _SURFACE_SAMPLES_PER_M2), 1)
+        samples, faces = trimesh.sample.sample_surface(mesh, count, seed=rng)
+        exposed = ~within_hulls(samples, hull_meshes[:index] + hull_meshes[index + 1 :])
+        points.append(samples[exposed])
+        normals.append(mesh.face_normals[faces[exposed]])
+    return Surface(np.vstack(points), np.vstack(normals))
+
+
+def posed_robot_hulls(
+    model: mujoco.MjModel,
+    robot_body_ids: Iterable[int],
+    arm_qpos: np.ndarray,
+    finger_qpos: np.ndarray,
+    imperfections: Imperfections = Imperfections(),
+) -> list[trimesh.Trimesh]:
+    """The hull of every robot collision geom, placed by forward kinematics."""
     data = mujoco.MjData(model)
     # The arm's joints come first in the model, then the two fingers.
     robot_qpos = np.concatenate([arm_qpos, finger_qpos])
@@ -126,17 +147,7 @@ def robot_surface(
     mujoco.mj_kinematics(model, data)
 
     geom_ids = robot_hull_geoms(model, frozenset(robot_body_ids))
-    hull_meshes = [_world_hull(model, data, g, imperfections.hull_error(g)) for g in geom_ids]
-
-    rng = np.random.default_rng(_SAMPLING_SEED)
-    points, normals = [], []
-    for index, mesh in enumerate(hull_meshes):
-        count = max(int(mesh.area * _SURFACE_SAMPLES_PER_M2), 1)
-        samples, faces = trimesh.sample.sample_surface(mesh, count, seed=rng)
-        exposed = ~_buried(samples, hull_meshes[:index] + hull_meshes[index + 1 :])
-        points.append(samples[exposed])
-        normals.append(mesh.face_normals[faces[exposed]])
-    return Surface(np.vstack(points), np.vstack(normals))
+    return [_world_hull(model, data, g, imperfections.hull_error(g)) for g in geom_ids]
 
 
 def _world_hull(
@@ -149,16 +160,20 @@ def _world_hull(
     return trimesh.Trimesh(world).convex_hull
 
 
-def _buried(points: np.ndarray, others: list[trimesh.Trimesh]) -> np.ndarray:
-    """Mask of the points inside any of the other hulls."""
-    buried = np.zeros(len(points), dtype=bool)
-    for other in others:
+def within_hulls(
+    points: np.ndarray, meshes: list[trimesh.Trimesh], margin: float = 0.0
+) -> np.ndarray:
+    """Mask of the points inside any of the hulls, each face moved out by `margin` meters."""
+    within = np.zeros(len(points), dtype=bool)
+    for mesh in meshes:
         # Only points in the hull's bounding box can be inside, which skips most pairs.
-        low, high = other.bounds
-        near = np.flatnonzero(np.all((points >= low) & (points <= high), axis=1))
+        low, high = mesh.bounds
+        near = np.flatnonzero(np.all((points >= low - margin) & (points <= high + margin), axis=1))
         if len(near):
-            buried[near] |= hulls.points_inside(points[near], hulls.halfspaces(other.vertices))
-    return buried
+            planes = hulls.halfspaces(mesh.vertices)
+            planes[:, 3] -= margin
+            within[near] |= hulls.points_inside(points[near], planes)
+    return within
 
 
 def solve_correction(

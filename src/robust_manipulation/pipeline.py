@@ -54,6 +54,7 @@ from robust_manipulation.mapping import (
     transfer_free_mask,
 )
 from robust_manipulation.mapping.registration import register_frames
+from robust_manipulation.mapping.robot_filter import joint_state_robot_filter
 from robust_manipulation.mapping.self_calibration import calibrate_frames
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.prm import LazyPRM
@@ -433,8 +434,16 @@ def _capture_view(
 ) -> list[SensorFrame]:
     """One camera's frames, all with the same calibration error from `rng`."""
     error = draw_extrinsic_error(rng, view_config)
+    # The arm holds still while the frames are taken, and it holds no object: a trial
+    # senses before its first grasp, and again only after opening on a failed one.
+    robot_filter = None
+    if view_config.joint_state_filter:
+        robot_filter = joint_state_robot_filter(scene, view_config.joint_state_filter_margin)
     with DepthCamera(scene, view_config, view) as camera:
-        return [camera.capture(noise_rng, error) for _ in range(view_config.frames)]
+        return [
+            camera.capture(noise_rng, error, robot_filter=robot_filter)
+            for _ in range(view_config.frames)
+        ]
 
 
 def _frustum_of(frame: SensorFrame, config: StackConfig) -> CameraFrustum:
