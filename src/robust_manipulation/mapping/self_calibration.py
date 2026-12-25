@@ -27,7 +27,8 @@ from robust_manipulation.mapping.rigid import moved, normals_toward, point_to_pl
 from robust_manipulation.planning.robot_model import geom_surface
 from robust_manipulation.sim import hulls
 from robust_manipulation.sim.camera import back_project
-from robust_manipulation.sim.scene import COLLISION_GROUP, FINGER_JOINT_NAMES, Scene
+from robust_manipulation.sim.imperfections import HullError, Imperfections
+from robust_manipulation.sim.scene import FINGER_JOINT_NAMES, Scene, robot_hull_geoms
 
 TABLE_BODY_ID = 0  # the table is a geom of the world body
 
@@ -62,7 +63,9 @@ def calibrate_frames(
 ) -> list[SensorFrame]:
     """`frames`, one camera's, with its believed pose corrected against the table and robot."""
     finger_qpos = np.array([scene.data.joint(name).qpos[0] for name in FINGER_JOINT_NAMES])
-    robot = robot_surface(scene.model, scene.robot_body_ids, frames[0].arm_qpos, finger_qpos)
+    robot = robot_surface(
+        scene.model, scene.robot_body_ids, frames[0].arm_qpos, finger_qpos, scene.imperfections
+    )
     rotation, translation = solve_correction(
         table_points(frames, workspace),
         robot_points(frames, scene.robot_body_ids),
@@ -105,12 +108,16 @@ def robot_surface(
     robot_body_ids: Iterable[int],
     arm_qpos: np.ndarray,
     finger_qpos: np.ndarray,
+    imperfections: Imperfections = Imperfections(),
 ) -> Surface:
     """The robot's outer surface at the joint state, from the model and forward kinematics.
 
     The camera sees the convex hulls of the collision geoms (D4), so these are
     what gets sampled. Samples buried inside a neighboring hull are dropped.
     Only joint values go in: no object or camera pose is read.
+
+    For evaluation, `imperfections` can make this model differ from the robot
+    that is rendered.
     """
     data = mujoco.MjData(model)
     # The arm's joints come first in the model, then the two fingers.
@@ -118,12 +125,8 @@ def robot_surface(
     data.qpos[: len(robot_qpos)] = robot_qpos
     mujoco.mj_kinematics(model, data)
 
-    robot_ids = list(robot_body_ids)
-    geom_ids = [
-        g for g in range(model.ngeom)
-        if model.geom_bodyid[g] in robot_ids and model.geom_group[g] == COLLISION_GROUP
-    ]
-    hull_meshes = [_world_hull(model, data, g) for g in geom_ids]
+    geom_ids = robot_hull_geoms(model, frozenset(robot_body_ids))
+    hull_meshes = [_world_hull(model, data, g, imperfections.hull_error(g)) for g in geom_ids]
 
     rng = np.random.default_rng(_SAMPLING_SEED)
     points, normals = [], []
@@ -136,8 +139,12 @@ def robot_surface(
     return Surface(np.vstack(points), np.vstack(normals))
 
 
-def _world_hull(model: mujoco.MjModel, data: mujoco.MjData, geom_id: int) -> trimesh.Trimesh:
+def _world_hull(
+    model: mujoco.MjModel, data: mujoco.MjData, geom_id: int, error: HullError | None
+) -> trimesh.Trimesh:
     vertices, _ = geom_surface(model, geom_id)
+    if error is not None:
+        vertices = error.apply(vertices)
     world = data.geom_xpos[geom_id] + vertices @ data.geom_xmat[geom_id].reshape(3, 3).T
     return trimesh.Trimesh(world).convex_hull
 
