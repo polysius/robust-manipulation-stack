@@ -9,9 +9,10 @@ The first version runs end to end in simulation. A Franka Panda in MuJoCo looks 
 The package is `src/robust_manipulation`:
 
 - `sim/` builds the scene (Panda from MuJoCo Menagerie, YCB objects on a table), renders noisy depth, executes joint paths with friction grasps and answers ground-truth collision queries.
-- `mapping/` is the OctoMap occupancy map (D1) and the collision grids that apply D2's rules for unknown space.
+- `mapping/` is the OctoMap occupancy map (D1), the collision grids that apply D2's rules for unknown space, registration of extra cameras to the first, and an optional correction of each camera's pose against the table and the robot's own body.
 - `grasping/` segments the target, builds grasp candidates from the principal axes of its points, scores them and keeps the reachable ones.
 - `planning/` is the robot's sphere model, the grid collision checker, the samplers (D3) and the lazy PRM.
+- `guarded_approach.py` brings the hand down a straight line and shifts it when a finger touches something early; `regrasp.py` optionally detects a failed grasp from the finger opening and tries again.
 - `pipeline.py` runs one trial from sensing to lifting. `evaluation/` runs many trials and reports success with confidence intervals, collisions, and D1's false-free and false-blocked counts.
 
 ### Setup
@@ -42,7 +43,7 @@ Assets go to `~/.cache/robust_manipulation`, or to `RMS_ASSET_DIR` when it is se
 .venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
 ```
 
-The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy, D1's occupancy thresholds, D3's samplers and the grasp module's baselines; `--help` lists them.
+The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy and its fingers-only loosening, D1's occupancy thresholds, D3's samplers, a second camera, camera self-calibration, regrasping and the grasp module's baselines; `--help` lists them. `--first-seed` moves to seeds the earlier runs did not use.
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
@@ -50,12 +51,12 @@ The evaluation writes one JSON line per trial under `results/` and prints a summ
 
 The sampler study applies D3's decision rule: every sampler plans the same queries on the same maps, and the report says whether any of them replaces uniform.
 
-Results so far are in `docs/decisions.md`, from "First evaluation" on.
+Results so far are in `docs/decisions.md`, from "First evaluation" on. Its "Waiting on the owner" list near the top collects the choices the measurements leave open.
 
 ## Files
 
 - `docs/reframe.md` covers three things. It lists the readings the one-line description could have and which one was chosen. It ranks 11 terms by how much each changes what gets built, each with a confirmed citation. It also covers three neighboring fields, gaps the description leaves open, and two rewrites of the description: one you can say today and one target spec.
-- `docs/decisions.md` settles open questions 1 and 3 and proposes answers to 2 and 4, and records what the first integration changed. The planner uses a thresholded three-state map, and a risk-aware version gets built only if measurements call for it. Unknown space is treated as occupied, with rules for the robot's own body, the space outside the camera's view and the grasp.
+- `docs/decisions.md` settles open questions 1 and 3 and proposes answers to 2 and 4, records what the first integration changed, and reports every evaluation since. The planner uses a thresholded three-state map, and a risk-aware version gets built only if measurements call for it. Unknown space is treated as occupied, with rules for the robot's own body, the space outside the camera's view and the grasp.
 - `docs/sources.md` lists every source cited in the reframe, with the URL that loaded and the exact quote that confirms the term's meaning. It ends with the sources that were cut because they could not be confirmed.
 - `CLAUDE.md` and `.claude/` carry the agent setup into cloud sessions. That covers the agent rules, the [pstack](https://github.com/cursor/plugins/tree/main/pstack) skills and agents (MIT, see `.claude/LICENSE`), the checker and Explore agents, and the pstack model choices. A SessionStart hook installs `gh-axi` and `chrome-devtools-axi` in cloud sessions. Not carried over: the default and advisor model settings, other personal skills, the BuildPartner plugin, and `gnhf`.
 
