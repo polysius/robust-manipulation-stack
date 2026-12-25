@@ -16,13 +16,20 @@ The steps follow docs/decisions.md:
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from robust_manipulation.config import GraspConfig, StackConfig
-from robust_manipulation.data import CollisionGrid, GraspCandidate, SensorFrame, VoxelGrid
+from robust_manipulation.data import (
+    CollisionGrid,
+    ConfigurationChecker,
+    GraspCandidate,
+    SensorFrame,
+    VoxelGrid,
+)
 from robust_manipulation.evaluation.oracle import GroundTruthChecker, path_collides
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
 from robust_manipulation.grasping.filtering import reachable_grasps
@@ -89,6 +96,15 @@ class Grids:
 
 
 @dataclass
+class PlanningSetup:
+    """The collision checks one planning attempt uses: the stack's map, or ground truth."""
+
+    transit: ConfigurationChecker  # start to pre-grasp
+    approach: ConfigurationChecker  # pre-grasp to grasp, and the lift
+    transfer_for: Callable[[int, np.ndarray], ConfigurationChecker]  # (grasp index, q_grasp)
+
+
+@dataclass
 class GraspPlan:
     grasp_index: int
     candidate: GraspCandidate
@@ -144,15 +160,14 @@ def run_trial(
         sampler = make_sampler(config.planner.sampler, robot.joint_limits, rng, config.planner)
         planner = LazyPRM(robot.joint_limits, sampler, config.planner)
         planner.build(transit_checker)
-        plan = plan_first_feasible_grasp(
-            planner, reachable, grids, perception, robot, config, q_start, transit_checker, approach_checker, result
-        )
+        setup = _map_setup(robot, config, grids, perception, transit_checker, approach_checker)
+        plan = plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, result.plan_stats)
     if plan is None:
         result.outcome = "no_plan"
         if run_oracle:
             with _timed(timings, "oracle"):
-                result.false_blocked = oracle_finds_transit(
-                    ground_truth, robot, config, rng, q_start, reachable[0][1]
+                result.false_blocked = oracle_finds_plan(
+                    ground_truth, robot, config, rng, q_start, reachable, scene.target_body_id
                 )
         return result
 
@@ -229,41 +244,48 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
 def plan_first_feasible_grasp(
     planner: LazyPRM,
     reachable: list,
-    grids: Grids,
-    perception: Perception,
     robot: PandaModel,
-    config: StackConfig,
     q_start: np.ndarray,
-    transit_checker: GridChecker,
-    approach_checker: GridChecker,
-    result: TrialResult,
+    setup: PlanningSetup,
+    stats: list[dict],
 ) -> GraspPlan | None:
-    """Try the reachable grasps in rank order; return the first that plans end to end."""
-    table_top = config.workspace.table_center[2] + config.workspace.table_half_size[2]
-    held_object = _held_object_points(perception.voxels, grids.target_region, table_top)
+    """Try the reachable grasps in rank order; return the first that plans end to end.
+
+    Appends one entry to `stats` per step tried, so a grasp that drops out
+    says where: the transit or transfer query, the straight approach, or the lift.
+    """
     for index, (candidate, q_pregrasp, q_grasp) in enumerate(reachable):
-        transit = planner.query(q_start, q_pregrasp, transit_checker)
-        result.plan_stats.append({"grasp": index, "query": "transit", **transit.stats})
-        if not transit.solved or not approach_checker.is_edge_valid(q_pregrasp, q_grasp):
+        transit = planner.query(q_start, q_pregrasp, setup.transit)
+        stats.append({"grasp": index, "query": "transit", **transit.stats})
+        if not transit.solved:
+            continue
+        if not setup.approach.is_edge_valid(q_pregrasp, q_grasp):
+            stats.append({"grasp": index, "query": "approach", "reason": "blocked"})
             continue
 
         q_lift = robot.solve_ik(candidate.position + [0.0, 0.0, LIFT_HEIGHT], candidate.rotation, q_grasp)
-        if q_lift is None or not approach_checker.is_edge_valid(q_grasp, q_lift):
+        if q_lift is None or not setup.approach.is_edge_valid(q_grasp, q_lift):
+            reason = "no_ik" if q_lift is None else "blocked"
+            stats.append({"grasp": index, "query": "lift", "reason": reason})
             continue
 
-        transfer_checker = _grid_checker(
-            robot,
-            grids.grasp,
-            config,
-            "transfer",
-            grasp_id=index,
-            attached_spheres=_attached_spheres(held_object, robot, q_grasp),
-        )
-        transfer = planner.query(q_lift, DROP_OFF, transfer_checker)
-        result.plan_stats.append({"grasp": index, "query": "transfer", **transfer.stats})
+        transfer = planner.query(q_lift, DROP_OFF, setup.transfer_for(index, q_grasp))
+        stats.append({"grasp": index, "query": "transfer", **transfer.stats})
         if transfer.solved:
             return GraspPlan(index, candidate, transit.path, q_pregrasp, q_grasp, q_lift, transfer.path)
     return None
+
+
+def _map_setup(robot, config, grids, perception, transit_checker, approach_checker) -> PlanningSetup:
+    """The stack's own checks: D2's grids, with the held object attached for transfer."""
+    table_top = config.workspace.table_center[2] + config.workspace.table_half_size[2]
+    held_object = _held_object_points(perception.voxels, grids.target_region, table_top)
+
+    def transfer_for(index: int, q_grasp: np.ndarray) -> GridChecker:
+        attached = _attached_spheres(held_object, robot, q_grasp)
+        return _grid_checker(robot, grids.grasp, config, "transfer", grasp_id=index, attached_spheres=attached)
+
+    return PlanningSetup(transit_checker, approach_checker, transfer_for)
 
 
 def execute(executor: Executor, plan: GraspPlan) -> bool:
@@ -294,21 +316,32 @@ def planned_paths_collide(ground_truth: GroundTruth, plan: GraspPlan, step: floa
     )
 
 
-def oracle_finds_transit(
+def oracle_finds_plan(
     ground_truth: GroundTruth,
     robot: PandaModel,
     config: StackConfig,
     rng: np.random.Generator,
     q_start: np.ndarray,
-    q_goal: np.ndarray,
+    reachable: list,
+    target_body_id: int,
 ) -> bool:
-    """D4's oracle: the same planner on true geometry with ten times the budget."""
+    """D4's oracle: the same planning chain, for the same grasps, on true geometry
+    with ten times the budget.
+
+    From the approach on, touching the target is allowed. Ground truth does not
+    carry the object with the hand, so the oracle's transfer is more permissive
+    than the stack's, which counts the held object.
+    """
     oracle_config = _scaled_budget(config.planner, ORACLE_BUDGET_FACTOR)
-    checker = GroundTruthChecker(ground_truth, robot, oracle_config.edge_step, "oracle_transit")
+    step = oracle_config.edge_step
+    transit = GroundTruthChecker(ground_truth, robot, step, "oracle_transit")
+    near_target = GroundTruthChecker(ground_truth, robot, step, "oracle_grasp", [target_body_id])
+    setup = PlanningSetup(transit, near_target, lambda index, q_grasp: near_target)
+
     sampler = make_sampler(oracle_config.sampler, robot.joint_limits, rng, oracle_config)
     planner = LazyPRM(robot.joint_limits, sampler, oracle_config)
-    planner.build(checker)
-    return planner.query(q_start, q_goal, checker).solved
+    planner.build(transit)
+    return plan_first_feasible_grasp(planner, reachable, robot, q_start, setup, stats=[]) is not None
 
 
 def _scaled_budget(planner_config, factor: int):
