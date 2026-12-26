@@ -55,3 +55,20 @@ def test_the_worse_cells_change_only_the_imperfections():
         assert worse.imperfections.encoder_offset == tuple(
             2 * bound for bound in measured.imperfections.encoder_offset
         )
+
+
+def test_the_low_grasp_variants_change_only_what_their_names_say():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    low = VARIANTS["decided-low-grasps-realistic"](StackConfig())
+    assert low.map.fingers_to_table_plane
+    assert replace(low, map=decided.map) == decided
+
+    worse = VARIANTS["decided-realistic-2x"](StackConfig())
+    low_worse = VARIANTS["decided-low-grasps-realistic-2x"](StackConfig())
+    assert replace(low_worse, map=worse.map) == worse
+
+    forces = (("decided-low-grasps-spring-realistic", None), ("decided-low-grasps-grip-force-15-realistic", 15.0))
+    for name, force in forces:
+        changed = VARIANTS[name](StackConfig())
+        assert changed.gripper.grip_force == force
+        assert replace(changed, gripper=low.gripper) == low

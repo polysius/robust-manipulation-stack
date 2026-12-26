@@ -275,6 +275,20 @@ for factor in (2, 3):
         f"decided-realistic-{factor}x": _decided_in_cell(worse_cell),
     }
 
+# The low grasps let the fingers within 5 mm of the table, which a cell twice as bad can
+# exceed in table height alone, so they are also run there. And with each grip force,
+# since a lower grasp may need a different one.
+_low_grasps = _with_map(fingers_to_table_plane=True)
+VARIANTS |= {
+    "decided-low-grasps-realistic-2x": lambda config: _low_grasps(VARIANTS["decided-realistic-2x"](config)),
+    "decided-low-grasps-spring-realistic": lambda config: _with_grip_force(None)(
+        VARIANTS["decided-low-grasps-realistic"](config)
+    ),
+    "decided-low-grasps-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
+        VARIANTS["decided-low-grasps-realistic"](config)
+    ),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
