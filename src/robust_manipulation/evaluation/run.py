@@ -215,6 +215,28 @@ VARIANTS |= {
     "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
 }
 
+# The decided stack with up to three grasp attempts, to weigh regrasping inside it.
+_regrasp = VARIANTS["regrasp"]
+VARIANTS |= {
+    "decided-regrasp": lambda config: _regrasp(decided_stack(config)),
+    "decided-regrasp-realistic": lambda config: _regrasp(VARIANTS["decided-realistic"](config)),
+}
+
+
+def _with_grip_force(force: float | None):
+    """A held force per finger in newtons, or None for the hand's own spring."""
+    return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
+
+
+# The decided stack with the hand's spring and with a lower held force, because the 35 N
+# chosen on the development targets lost light, round targets it had not seen.
+VARIANTS |= {
+    "decided-spring-realistic": lambda config: _with_grip_force(None)(VARIANTS["decided-realistic"](config)),
+    "decided-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
 
 def _scaled_imperfections(imperfections: dict, factor: float) -> dict:
     """The cell made `factor` times worse, while what the stack believes about it stays put.

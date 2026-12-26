@@ -14,6 +14,23 @@ def test_the_decided_stack_with_imperfections_is_the_measured_stack():
     assert VARIANTS["decided-fingers-in-unknown-realistic"](StackConfig()) == decided
 
 
+def test_regrasping_in_the_decided_stack_changes_only_the_number_of_attempts():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    regrasp = VARIANTS["decided-regrasp-realistic"](StackConfig())
+
+    assert regrasp.regrasp.max_attempts == 3
+    assert replace(regrasp, regrasp=decided.regrasp) == decided
+
+
+def test_the_grip_force_variants_change_only_the_grip_force():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    for name, force in (("decided-spring-realistic", None), ("decided-grip-force-15-realistic", 15.0)):
+        changed = VARIANTS[name](StackConfig())
+
+        assert changed.gripper.grip_force == force
+        assert replace(changed, gripper=decided.gripper) == decided
+
+
 def test_the_decided_stack_leaves_the_defaults_and_the_cell_alone():
     default = StackConfig()
     decided = decided_stack()
