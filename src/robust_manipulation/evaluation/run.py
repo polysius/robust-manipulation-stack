@@ -178,6 +178,14 @@ def _grip_force_35(config):
 
 VARIANTS |= {"grip-force-35": _grip_force_35}
 
+# Grasps proposed on the target's points completed by mirror symmetry, alone and
+# with the held grip force.
+_symmetry_completion = _with_grasp(symmetry_completion=True)
+VARIANTS |= {
+    "symmetry-completion": _symmetry_completion,
+    "symmetry-completion-grip-force-35": lambda config: _symmetry_completion(_grip_force_35(config)),
+}
+
 # With realistic imperfections and no step reading the segmentation image: the robot
 # filter and self-calibration take the robot's pixels from the joint state, and the
 # target is found from geometry above the fitted table.

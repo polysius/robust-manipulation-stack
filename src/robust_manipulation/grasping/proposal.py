@@ -2,6 +2,7 @@
 
 "ranked" is the stack. The other two are baselines that say what it buys:
 "unranked" keeps the sampling and drops the ranking, and "centroid" drops both.
+Any of them can work on a cloud completed by mirror symmetry (shape_completion).
 """
 
 from __future__ import annotations
@@ -9,10 +10,11 @@ from __future__ import annotations
 import numpy as np
 
 from robust_manipulation.config import GraspConfig
-from robust_manipulation.data import GraspCandidate
+from robust_manipulation.data import GraspCandidate, SensorFrame
 
 from .pca_grasps import centroid_grasps, generate_candidates
 from .scoring import rank_candidates
+from .shape_completion import complete_by_symmetry
 
 
 def propose_grasps(
@@ -20,8 +22,17 @@ def propose_grasps(
     config: GraspConfig,
     camera_positions: np.ndarray,
     rng: np.random.Generator,
+    frames: list[SensorFrame] = (),
 ) -> list[GraspCandidate]:
-    """Candidates for the target's points, the first to try first."""
+    """Candidates for the target's points, the first to try first.
+
+    `frames` are the depth images the points come from. Only shape completion
+    reads them.
+    """
+    if config.symmetry_completion:
+        # One viewing direction for several cameras: the one from their middle.
+        viewpoint = np.atleast_2d(camera_positions).mean(axis=0)
+        points = complete_by_symmetry(points, list(frames), viewpoint, config.downsample_voxel)
     if config.strategy == "centroid":
         return centroid_grasps(points, config)
     if config.strategy not in ("ranked", "unranked"):

@@ -344,7 +344,9 @@ def propose_plan(
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
         # In the order to try them: best first, or a baseline's own order.
-        grasps = propose_grasps(perception.target_points, grasp_config, perception.camera_positions, rng)
+        grasps = propose_grasps(
+            perception.target_points, grasp_config, perception.camera_positions, rng, perception.frames
+        )
         candidates = len(grasps)
         grasps = skip_near_failed(grasps, failed, config.regrasp)
         # Only the first few are planned, so the filter stops there instead of
