@@ -446,7 +446,7 @@ def _segment_views(
         labels = np.concatenate([frame.point_body_ids for frame in captured])
         if config.segmentation.geometric:
             mask = segment_target_mask(
-                points, _table_top(config), hint, fit_plane=config.segmentation.fit_table_plane
+                points, config.workspace.table_top, hint, fit_plane=config.segmentation.fit_table_plane
             )
         else:
             # Ground-truth labels stand in for perception here (the sim-only segmenter).
@@ -462,11 +462,6 @@ def _segment_views(
         np.concatenate(view_masks), np.concatenate(view_labels), scene.target_body_id, scene.body_ids.values()
     )
     return hits, score
-
-
-def _table_top(config: StackConfig) -> float:
-    """The height the stack believes the table's surface is at."""
-    return config.workspace.table_center[2] + config.workspace.table_half_size[2]
 
 
 def _capture_view(
@@ -633,7 +628,7 @@ def _build_planner(robot, config, transit_checker, rng) -> LazyPRM:
 
 def _map_setup(robot, config, grids, perception, transit_checker, approach_checker) -> PlanningSetup:
     """The stack's own checks: D2's grids, with the held object attached for transfer."""
-    held_object = _held_object_points(perception.voxels, grids.target_region, _table_top(config))
+    held_object = _held_object_points(perception.voxels, grids.target_region, config.workspace.table_top)
 
     def transfer_for(index: int, q_grasp: np.ndarray) -> GridChecker:
         attached = _attached_spheres(held_object, robot, q_grasp)
