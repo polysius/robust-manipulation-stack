@@ -215,6 +215,13 @@ VARIANTS |= {
     "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
 }
 
+# The decided stack with up to three grasp attempts, to weigh regrasping inside it.
+_regrasp = VARIANTS["regrasp"]
+VARIANTS |= {
+    "decided-regrasp": lambda config: _regrasp(decided_stack(config)),
+    "decided-regrasp-realistic": lambda config: _regrasp(VARIANTS["decided-realistic"](config)),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

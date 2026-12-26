@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from robust_manipulation.config import StackConfig, decided_stack
 from robust_manipulation.evaluation.run import VARIANTS
 
@@ -10,6 +12,14 @@ def test_the_decided_stack_with_imperfections_is_the_measured_stack():
 
     assert decided == measured
     assert VARIANTS["decided-fingers-in-unknown-realistic"](StackConfig()) == decided
+
+
+def test_regrasping_in_the_decided_stack_changes_only_the_number_of_attempts():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    regrasp = VARIANTS["decided-regrasp-realistic"](StackConfig())
+
+    assert regrasp.regrasp.max_attempts == 3
+    assert replace(regrasp, regrasp=decided.regrasp) == decided
 
 
 def test_the_decided_stack_leaves_the_defaults_and_the_cell_alone():
