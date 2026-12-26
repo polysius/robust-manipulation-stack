@@ -594,6 +594,39 @@ The detector agreed with ground truth after the lift in all 112 attempts its wor
 
 Three runs, each on the same 110 seeds against D2's 65. The worker's own run (af0b81c, before the approach fix) planned the way home on the approach grid and retraced the paths it came by only when that failed, and its second look replayed the first look's pixel noise as well as its calibration error: 70 of 110, 5 gained and none lost. The merge (920f9e4) moved the way home to the transit grid and made a missing way home end the trial; rerunning the 22 trials whose first grasp the detector saw fail (`results/regrasp/merged-rerun.jsonl`) gave 67 of 110, 2 gained. A checker then found that the second look's identical noise made it nearly a copy of the first, so it now draws fresh noise (d765881); rerun the same way (`results/regrasp/fresh-noise-rerun.jsonl`), regrasping gets 69 of 110, gaining beside 14, 26 and 47 and open 16 on the second attempt and losing none (sign test p of about 0.13). The 22 are the trials whose failure the detector saw; 2 more failed by dropping the object during the transfer. The other 88 trials never retry and end as they do in D2's run, so each total is D2's 65 plus the rerun's gains. In the last run, 10 of the 22 stopped because no grasp was left: 9 on the second look and 1 on the third. In 4 of those the first attempt had knocked the mustard bottle onto its side; in the rest the object had not moved and no reachable grasp remained once those near the failed one were skipped. No trial collided, and no planned path, the way home included, collided in ground truth. Regrasping costs about 24 to 29 s in each trial that retries. It stays a null result: the detector works, and a second attempt sometimes succeeds, but too rarely to tell from chance on these seeds.
 
+## Why the mustard bottle's grasps fail
+
+The mustard bottle ends in `grasp_failed` in 138 of its 273 held-out trials, far more often than the other targets. Its 50 distinct `default` scenes on seeds 200 to 239 and 300 to 339 were replayed with the fingers' contacts and the bottle's motion recorded, and every replay closed at the same width as its record. 30 failed: 2 closed on air, 24 dropped the bottle during the lift and 4 later.
+
+Then each quantity was changed alone on the same 50 scenes. The plan stays the same, so only the physics differs.
+
+| Where the fingers closed | Trials | Default | 35 N per finger | 15 N per finger | Half joint speed | Finger friction 1.0 | Half the mass |
+|---|---|---|---|---|---|---|---|
+| Middle of the body | 24 | 17 | 22 | 20 | 15 | 11 | 21 |
+| Neck or cap (above 15.5 cm) | 12 | 3 | 7 | 6 | 4 | 0 | 7 |
+| Over 3.3 cm toward one end of the wide face | 7 | 0 | 1 | 1 | 1 | 0 | 1 |
+| Across the 9.5 cm axis | 5 | 0 | 0 | 0 | 0 | 0 | 0 |
+| On air | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| All | 50 | 20 | 30 | 27 | 20 | 11 | 29 |
+
+The causes, in the order of what they explain:
+
+- **The simulated hand grips weakly.** Menagerie's finger actuator is a spring, so even scaled by 10 it presses with 250 N per meter of opening: about 12 N per finger on this bottle and 10 N on its neck. The Franka Hand's manual (R50010 1.2) gives an adjustable continuous grasping force of 30 to 70 N. It does not say whether that counts one finger or both. At 35 N per finger 10 failures became successes and no success was lost. The result changes little at 15 N.
+- **The stack misjudges where the bottle's middle is.** One camera sees one side of a bottle that is 9.5 cm long and 5 to 5.8 cm thick. 12 failed grasps closed near one end of the wide face, on its rounded edge, or across the long axis, which the 8 cm hand cannot span. Force does not help these: 1 of the 12 succeeded at 35 N. With a second view as well as 35 N, 10 of the 12 succeeded, and 39 of the 50 against 30.
+- **The collision shape is a convex hull.** The hull is 5.8 cm thick where the bottle's waist is 5.0 cm, and it turns the step under the neck into a cone. With the bottle split into 19 convex parts (CoACD, threshold 0.02) the camera and the physics both change, and 25 of 50 succeeded at the default force and 33 at 35 N. The default is unchanged. The split that `scripts/fetch_assets.py` would make (threshold 0.05) has 3 parts and was not tried.
+- **Motion and mass are not the cause by themselves.** Half the joint speed gained 4 and lost 4. The mass of 603 g is YCB's published figure, so halving it only shows that holding is limited by force.
+
+Friction is not too low: MuJoCo takes the larger of the two coefficients, 1.5, which is high for rubber on a plastic bottle. No real value was measured. At 1.0, 11 of 50 succeeded.
+
+**The fix for the force.** `GripperConfig.grip_force` holds a set force per finger once the fingers have closed, down to an opening of 1 cm. It is off by default; the `grip-force-35` variant sets 35 N, which is in the manual's range on either reading. Against `default` on the same seeds (`results/mustard/`):
+
+| Seeds | `default` | `grip-force-35` | Gained | Lost | Mustard bottle |
+|---|---|---|---|---|---|
+| 200 to 239, development | 77 of 120 | 82 of 120 | 5 | 0 | 9 to 13 of 23 |
+| 500 to 539, not run before | 77 of 120 | 81 of 120 | 4 | 0 | 7 to 11 of 21 |
+
+All the gains but one (a sugar box) are the mustard bottle. No trial collided. Making 35 N the default would change every held-out number above, which has not been done.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
