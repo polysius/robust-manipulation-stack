@@ -215,6 +215,7 @@ VARIANTS |= {
     "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
 }
 
+
 def _scaled_imperfections(imperfections: dict, factor: float) -> dict:
     """The cell made `factor` times worse, while what the stack believes about it stays put.
 
