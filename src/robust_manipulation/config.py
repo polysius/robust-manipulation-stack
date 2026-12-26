@@ -7,6 +7,7 @@ here so a trial can flip them without touching code.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
 
@@ -158,6 +159,21 @@ class GraspConfig:
 
 
 @dataclass
+class GripperConfig:
+    """How hard the simulated hand holds what it closed on."""
+
+    # Newtons each finger presses with once the hand has closed, at any opening above
+    # 1 cm, as the Franka Hand does when it grasps. None keeps Menagerie's spring as the
+    # scene scales it, whose force grows with the width: about 12 N per finger at 5 cm.
+    grip_force: float | None = None
+
+    def __post_init__(self):
+        # Written so that nan fails too.
+        if self.grip_force is not None and not 0 < self.grip_force < math.inf:
+            raise ValueError(f"grip_force must be positive and finite, or None, not {self.grip_force}")
+
+
+@dataclass
 class RegraspConfig:
     """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
 
@@ -203,5 +219,6 @@ class StackConfig:
     map: MapConfig = field(default_factory=MapConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
+    gripper: GripperConfig = field(default_factory=GripperConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)

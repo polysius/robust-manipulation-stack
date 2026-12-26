@@ -169,6 +169,15 @@ VARIANTS |= {
     ),
 }
 
+# The hand pressing with a force the real Franka Hand is rated for, instead of the
+# actuator spring's. 35 N per finger lies in the manual's 30 to 70 N and is half of
+# 70 N, so it is in range whether that figure counts one finger or both.
+def _grip_force_35(config):
+    return replace(config, gripper=replace(config.gripper, grip_force=35.0))
+
+
+VARIANTS |= {"grip-force-35": _grip_force_35}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

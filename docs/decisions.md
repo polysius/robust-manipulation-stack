@@ -13,6 +13,7 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 - **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end").
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view").
 - **Decide:** whether to turn on camera self-calibration by default, and with which fit. In a perfect simulation the first fit cuts the pose error against the robot about tenfold and, over 230 scenes, half of them held out, gains 30 and loses 12 against the default (p below 0.01), with no collisions. With realistic imperfections its gain disappears, 77 against 78 of 120: a robot model 1 to 2 mm and 1 to 2% off per link leaves about 10 mm of error at the objects, against 13 mm with no correction. A fit weighted by the calibration error the cell expects cuts that to 1.7 mm, and with all four imperfections from 11.6 mm to 3.3 mm. Over 240 held-out scenes with them it succeeds in 161 against the default's 142 (33 gained, 14 lost, p 0.008) and the first fit's 149 (21 and 9, p 0.04), with no collisions; on one of its two sets alone the gain is 83 against 78 (p 0.41). The evidence favors the weighted fit over the first fit and over none. Before turning it on for a real cell, set its prior from the spread of that cell's calibration and check the robot model against the robot's own depth images ("Correcting each camera against the table and the robot").
+- **Decide:** whether the simulated hand should press with a set force by default. Menagerie's finger spring, already scaled by 10, presses about 14 N per finger on the mustard bottle's body, about 27 N for the hand, just under the 30 to 70 N the Franka Hand's manual gives, which likely counts both fingers. Holding 35 N per finger, the manual's 70 N for the hand, gains 5 and 4 trials over two sets of 120 scenes and loses none (p 0.06 and 0.13), all but one of them the mustard bottle, with no collisions. In replays a lower held force did most of that: 15 N per finger rescued 7 of the 10 mustard failures that 35 N rescued. The evidence and the manual favor a held force, but it would change every held-out number in this record, so they would need rerunning ("Why the mustard bottle's grasps fail").
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -607,6 +608,39 @@ The detector agreed with ground truth after the lift in all 112 attempts its wor
 
 Three runs, each on the same 110 seeds against D2's 65. The worker's own run (af0b81c, before the approach fix) planned the way home on the approach grid and retraced the paths it came by only when that failed, and its second look replayed the first look's pixel noise as well as its calibration error: 70 of 110, 5 gained and none lost. The merge (920f9e4) moved the way home to the transit grid and made a missing way home end the trial; rerunning the 22 trials whose first grasp the detector saw fail (`results/regrasp/merged-rerun.jsonl`) gave 67 of 110, 2 gained. A checker then found that the second look's identical noise made it nearly a copy of the first, so it now draws fresh noise (d765881); rerun the same way (`results/regrasp/fresh-noise-rerun.jsonl`), regrasping gets 69 of 110, gaining beside 14, 26 and 47 and open 16 on the second attempt and losing none (sign test p of about 0.13). The 22 are the trials whose failure the detector saw; 2 more failed by dropping the object during the transfer. The other 88 trials never retry and end as they do in D2's run, so each total is D2's 65 plus the rerun's gains. In the last run, 10 of the 22 stopped because no grasp was left: 9 on the second look and 1 on the third. In 4 of those the first attempt had knocked the mustard bottle onto its side; in the rest the object had not moved and no reachable grasp remained once those near the failed one were skipped. No trial collided, and no planned path, the way home included, collided in ground truth. Regrasping costs about 24 to 29 s in each trial that retries. It stays a null result: the detector works, and a second attempt sometimes succeeds, but too rarely to tell from chance on these seeds.
 
+## Why the mustard bottle's grasps fail
+
+The mustard bottle ends in `grasp_failed` in 138 of its 273 held-out trials, far more often than the other targets. Its 50 distinct `default` scenes on seeds 200 to 239 and 300 to 339 were replayed with the fingers' contacts and the bottle's motion recorded, and every replay closed at the same width as its record. 30 failed: 2 closed on air, 24 dropped the bottle during the lift and 4 later.
+
+Then each quantity was changed alone on the same 50 scenes. The plan stays the same, so only the physics differs.
+
+| Where the fingers closed | Trials | Default | 35 N per finger | 15 N per finger | Half joint speed | Finger friction 1.0 | Half the mass |
+|---|---|---|---|---|---|---|---|
+| Middle of the body | 24 | 17 | 22 | 20 | 15 | 11 | 21 |
+| Neck or cap (above 15.5 cm) | 12 | 3 | 7 | 6 | 4 | 0 | 7 |
+| Over 3.3 cm toward one end of the wide face | 7 | 0 | 1 | 1 | 1 | 0 | 1 |
+| Across the 9.5 cm axis | 5 | 0 | 0 | 0 | 0 | 0 | 0 |
+| On air | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| All | 50 | 20 | 30 | 27 | 20 | 11 | 29 |
+
+The causes, in the order of what they explain:
+
+- **The simulated hand grips weakly.** Menagerie's finger actuator is a spring, so even scaled by 10 it presses with 250 N per meter of opening: about 14 N per finger at the median width the replays closed at on its body, 5.45 cm, and 10 N on its neck. The Franka Hand's manual (R50010 1.2, section 5.1) lists "Grasping (continuous) force adjustable" as 30 to 70 N. It marks the travel speed as per finger but not the force, so the force likely counts both fingers, and the spring gives the hand about 27 N, just under that range. At 35 N per finger 10 failures became successes and no success was lost. At 15 N, close to the spring's 14 N, 7 became successes. A held force equal to what the spring gave at each trial's closing width, 9.5 to 13 N, rescued 5 of those 7, and the spring with the same extra second of closing rescued none of the 10 (`results/mustard/checker-probes/`). A force that holds steady as the bottle settles matters more than its size or the longer close.
+- **One view misjudges the bottle's shape.** One camera sees one side of a bottle that is 9.5 cm across its wide face and 5 to 5.8 cm thick. 7 failed grasps closed more than 3.3 cm from the middle of the wide face, toward one end. 5 more closed with the fingers across the 9.5 cm axis: 4 of them high on the bottle, 7.9 to 14.8 cm up, where they closed at 5.5 to 7.5 cm, and one on almost nothing; all 5 lost the bottle in the lift. Force does not help these 12: 1 succeeded at 35 N. With a second view as well as 35 N, 10 of the 12 succeeded, and 39 of the 50 against 30 with one view at 35 N. The second view changes which grasp is chosen in other scenes too: against one view at 35 N it gained 16 and lost 7.
+- **The collision shape is a convex hull.** The hull is 5.8 cm thick where the bottle's waist is 5.0 cm, and it turns the step under the neck into a cone. With the bottle split into 19 convex parts (CoACD, threshold 0.02) the camera and the physics both change, and 25 of 50 succeeded at the default force and 33 at 35 N (5 gained and 2 lost against the hull at 35 N). The default is unchanged. The split that `scripts/fetch_assets.py` would make (threshold 0.05) has 3 parts and was not tried.
+- **Motion and mass are not the cause by themselves.** Half the joint speed gained 4 and lost 4. The mass of 603 g is YCB's published figure (Calli et al. 2017, Table 1), so halving it only shows that holding is limited by force.
+
+Friction does not explain the failures either. MuJoCo takes the larger of the two coefficients, 1.5, and at 1.0 only 11 of 50 succeeded. No real value was measured.
+
+**The fix for the force.** `GripperConfig.grip_force` holds a set force per finger once the fingers have closed, down to an opening of 1 cm. It is off by default; the `grip-force-35` variant sets 35 N, which is in the manual's range on either reading. Against `default` on the same seeds (`results/mustard/`):
+
+| Seeds | `default` | `grip-force-35` | Gained | Lost | Mustard bottle |
+|---|---|---|---|---|---|
+| 200 to 239, development | 77 of 120 | 82 of 120 | 5 | 0 | 9 to 13 of 23 |
+| 500 to 539, not run before | 77 of 120 | 81 of 120 | 4 | 0 | 7 to 11 of 21 |
+
+All the gains but one (a sugar box) are the mustard bottle. No trial collided. The exact McNemar p is 0.06 and 0.13, so neither set alone rules out chance, though neither lost a trial. Making 35 N the default would change every held-out number above, which has not been done.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
@@ -649,6 +683,8 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | The same with realistic imperfections: 80 against 77, 4 and 1 | `segmentation-plane/heldout-400-default-realistic.jsonl`, `segmentation-plane/heldout-400-geometric-segmentation-plane-realistic.jsonl` | `default-realistic`, `geometric-segmentation-plane-realistic` |
 | Plane fit, weighted fit and imperfections against labels: 81 against 82, 0 and 1 | `segmentation-plane/heldout-400-self-calibrated-robust-realistic.jsonl`, `segmentation-plane/heldout-400-geometric-segmentation-plane-robust-realistic.jsonl` | `self-calibrated-robust-realistic`, `geometric-segmentation-plane-robust-realistic` |
 | The same against the default with imperfections: 81 against 77, 8 and 4; the weighted fit alone, 82 against 77, 9 and 4 | `segmentation-plane/heldout-400-default-realistic.jsonl` and the two files above | `default-realistic`, `geometric-segmentation-plane-robust-realistic`; `default-realistic`, `self-calibrated-robust-realistic` |
+| A held grip force of 35 N per finger, seeds 200 to 239: 82 against 77, 5 and 0 | `heldout-selfcal/heldout-200.jsonl`, `mustard/dev-200.jsonl` | `default`, `grip-force-35` |
+| The same on seeds 500 to 539, not run before: 81 against 77, 4 and 0 | `mustard/confirm-500.jsonl` | the same |
 | Joint-state robot filter at 5 cm: 66 against 66 and 64 against 64, nothing gained or lost | `joint-filter/baselines-300.jsonl`, `joint-filter/margin50-300.jsonl` (the 4 cm runs are in `margin40-and-baselines-300.jsonl`) | `default`, `joint-state-filter`; `default-realistic`, `joint-state-filter-realistic` |
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
@@ -683,5 +719,16 @@ Other packages | https://pypi.org/pypi/<name>/json
 
 Menagerie Panda | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/LICENSE
 - "Apache License" / "Version 2.0, January 2004"
+
+Franka Hand product manual R50010 1.2 | https://franka.de/hubfs/Product%20Manual%20Franka%20Hand_R50010_1.2_EN.pdf
+- Section 5.1, Mechanical Data: "Grasping (continuous) force adjustable [N] 30-70", "Travel Range [mm] 80", "Travel Speed (per finger) [mm/s] 50"
+
+YCB object set, Calli et al., IJRR 2017 | https://www.eng.yale.edu/grablab/pubs/Calli_IJRR2017.pdf
+- Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams)
+
+Menagerie Panda finger actuator | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/panda.xml
+- `<fixed name="split">` with `finger_joint1` and `finger_joint2`, each at `coef="0.5"`
+- `<general class="panda" name="actuator8" tendon="split" forcerange="-100 100" ctrlrange="0 255" gainprm="0.01568627451 0 0" biasprm="0 -100 -10"/>`
+- Scaled by 10 in `sim/scene.py`, the closed hand pulls the tendon with 1000 N per meter of its length, which is half the opening, and each finger takes half: 250 N per meter of opening.
 
 The sampler coverage numbers in D3 and the run results in D4 come from the reviewers' scripts in this session and a checker's reruns, not from a published source.
