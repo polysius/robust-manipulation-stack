@@ -45,7 +45,7 @@ def _target(spec):
 
 
 @pytest.mark.sim
-@pytest.mark.parametrize("golden, target_name", zip(GOLDEN_SCENES, GOLDEN_TARGETS))
+@pytest.mark.parametrize("golden, target_name", list(zip(GOLDEN_SCENES, GOLDEN_TARGETS)))
 def test_the_default_object_set_draws_the_same_scenes_as_before(golden, target_name):
     scene_type, seed, names, pose = golden
 

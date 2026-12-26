@@ -698,7 +698,7 @@ The preset stays ahead by 13 to 21 scenes at every size, and its failures change
 
 ## Objects the stack was not developed on
 
-Every target so far came from five objects, and the mustard bottle's failures shaped the grip force. Eight more YCB objects now form a second target set (`--object-set held-out`, commit 3898f92): the gelatin box, banana, apple, lemon, orange, large marker, tennis ball and Rubik's cube, with masses from Calli et al. 2015, Table 2. Each fits the 80 mm stroke from above as it rests; the pudding box and the tuna can do not and were left out. The banana gets convex parts, since its hull would fill the inside of its curve. Distractors, occluders and hidden objects stay the development ones, and development scenes are unchanged.
+Every target so far came from five objects, and the mustard bottle's failures shaped the grip force. Eight more YCB objects now form a second target set (`--object-set held-out`, commit 3898f92): the gelatin box, banana, apple, lemon, orange, large marker, tennis ball and Rubik's cube, with masses from Calli et al. 2015, Table II, except the large marker's 15.8 g from the 2017 table (2015 gives 16 g) and the Rubik's cube's 94 g, which neither table that could be reached confirms (Sources). Each fits the 80 mm stroke from above as it rests; the pudding box and the tuna can do not and were left out. The banana gets convex parts, since its hull would fill the inside of its curve. Distractors, occluders and hidden objects stay the development ones, and development scenes are unchanged.
 
 On seeds 700 to 739 with realistic imperfections (`results/heldout-objects/heldout-700.jsonl`), both stacks do far worse than on the development objects: the default succeeds in 48 of 120, and the preset before the fingers loosening in 41 (15 gained, 22 lost, p 0.32), with no collision. Per target, successes for the default, the preset and the preset with the hand's spring:
 
@@ -715,7 +715,7 @@ On seeds 700 to 739 with realistic imperfections (`results/heldout-objects/heldo
 
 Replays found three causes:
 
-- **The held force loses light, round objects.** The 74 decided trials that reached closing were rerun with the hand's spring in place of 35 N (`spring-grip-700.jsonl`). Their grasps and plans are the same, and the spring gains 24 and loses none: the orange 9, the banana 6, the lemon 5 and the tennis ball 4. With the 46 trials that never closed unchanged, that is 65 of 120 against the default's 48 (25 gained, 8 lost). This comparison was chosen after seeing the failures, so it is a diagnosis, not a confirmation. Failed oranges closed at 52 to 58 mm on a 72 mm fruit, above its middle, and many were lost during the transfer. That a steady force pushes the pads off a curved surface is a guess that was not tested.
+- **The held force loses light, round objects.** The 74 decided trials that reached closing were rerun with the hand's spring in place of 35 N (`spring-grip-700.jsonl`). Their grasps and plans are the same, and the spring gains 24 and loses none: the orange 9, the banana 6, the lemon 5 and the tennis ball 4. With the 46 trials that never closed unchanged, that is 65 of 120 against the default's 48 (25 gained, 8 lost). This comparison was chosen after seeing the failures, so it is a diagnosis, not a confirmation. 8 of the 10 failed oranges closed at 50 to 58 mm on a 72 mm fruit and held it after the lift, so they were lost later, during the transfer; the replays put those grasps above the fruit's middle. That a steady force pushes the pads off a curved surface is a guess that was not tested.
 - **Low objects cannot be grasped.** The marker, 19 mm tall, failed all 17 trials with either stack although segmentation found it (median recall 0.97). Every top-down grasp low enough to hold it was blocked in the map, while a scripted grasp at 12 mm lifts it in simulation, so the limit is the planner's collision model, not the hand. The gelatin box failed all 5: its 73 mm side measured 77 to 79 mm, over the stroke once the 5 mm margin is added.
 - **Beside scenes found no grasp in 25 of 40** with either stack, against 12 on the development objects. The marker and the gelatin box account for part of that.
 
@@ -783,7 +783,7 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
 
-The decided stack's names changed meaning once: in `decided/dev-200.jsonl` and `heldout-objects/heldout-700.jsonl`, `decided-realistic` is the preset before the fingers loosening, so neither file may be pooled with a later run of that name; the tool refuses records of one trial that disagree. The robustness curve's first two rows are seeds 600 to 639 of the held-out files, counted from records filtered to those seeds, since the tool has no seed filter. The spring rerun of the held-out objects (`heldout-objects/spring-grip-700.jsonl`, variant `decided-realistic-spring-grip`) holds only the 74 trials that reached closing; its 65 of 120 counts the other 46 as failures, as they were with 35 N.
+The decided stack's names changed meaning once: in `decided/dev-200.jsonl` and `heldout-objects/heldout-700.jsonl`, `decided-realistic` is the preset before the fingers loosening, so neither file may be pooled with a later run of that name; the tool refuses records of one trial that disagree. The robustness curve's first two rows are seeds 600 to 639 of the held-out files, counted from records filtered to those seeds, since the tool has no seed filter. The spring rerun of the held-out objects (`heldout-objects/spring-grip-700.jsonl`) holds only the 74 trials that reached closing. Its variant name, `decided-realistic-spring-grip`, is registered by `heldout-objects/spring.py`, not by the runner: it is the preset before the loosening with the hand's spring, which `decided-spring-realistic` is not, since that one has the loosening. Its 65 of 120 counts the other 46 as failures, as they were with 35 N.
 
 ## Sources
 
@@ -820,7 +820,10 @@ Franka Hand product manual R50010 1.2 | https://franka.de/hubfs/Product%20Manual
 - Section 5.1, Mechanical Data: "Grasping (continuous) force adjustable [N] 30-70", "Travel Range [mm] 80", "Travel Speed (per finger) [mm/s] 50"
 
 YCB object set, Calli et al., IJRR 2017 | https://www.eng.yale.edu/grablab/pubs/Calli_IJRR2017.pdf
-- Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams)
+- Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams); its Rubik's cube row reads 252, and its tennis ball 3.6
+
+YCB benchmarking paper, Calli et al. 2015 | https://arxiv.org/abs/1502.03143
+- Table II, "Object Set Items and Properties": "Gelatin Box 97g", "Banana 66g", "Apple 68g", "Lemon 29g", "Orange 47g", "Tennis Ball 58g", "L Erasable Marker 16g"; it has no Rubik's cube
 
 Menagerie Panda finger actuator | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/panda.xml
 - `<fixed name="split">` with `finger_joint1` and `finger_joint2`, each at `coef="0.5"`
