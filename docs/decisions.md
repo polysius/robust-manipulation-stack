@@ -611,12 +611,12 @@ Then each quantity was changed alone on the same 50 scenes. The plan stays the s
 
 The causes, in the order of what they explain:
 
-- **The simulated hand grips weakly.** Menagerie's finger actuator is a spring, so even scaled by 10 it presses with 250 N per meter of opening: about 12 N per finger on this bottle and 10 N on its neck. The Franka Hand's manual (R50010 1.2) gives an adjustable continuous grasping force of 30 to 70 N. It does not say whether that counts one finger or both. At 35 N per finger 10 failures became successes and no success was lost. The result changes little at 15 N.
-- **The stack misjudges where the bottle's middle is.** One camera sees one side of a bottle that is 9.5 cm long and 5 to 5.8 cm thick. 12 failed grasps closed near one end of the wide face, on its rounded edge, or across the long axis, which the 8 cm hand cannot span. Force does not help these: 1 of the 12 succeeded at 35 N. With a second view as well as 35 N, 10 of the 12 succeeded, and 39 of the 50 against 30.
-- **The collision shape is a convex hull.** The hull is 5.8 cm thick where the bottle's waist is 5.0 cm, and it turns the step under the neck into a cone. With the bottle split into 19 convex parts (CoACD, threshold 0.02) the camera and the physics both change, and 25 of 50 succeeded at the default force and 33 at 35 N. The default is unchanged. The split that `scripts/fetch_assets.py` would make (threshold 0.05) has 3 parts and was not tried.
-- **Motion and mass are not the cause by themselves.** Half the joint speed gained 4 and lost 4. The mass of 603 g is YCB's published figure, so halving it only shows that holding is limited by force.
+- **The simulated hand grips weakly.** Menagerie's finger actuator is a spring, so even scaled by 10 it presses with 250 N per meter of opening: about 12 N per finger on this bottle and 10 N on its neck. The Franka Hand's manual (R50010 1.2, section 5.1) lists "Grasping (continuous) force adjustable" as 30 to 70 N. It marks the travel speed as per finger but not the force, so the force likely counts both fingers. At 35 N per finger 10 failures became successes and no success was lost. At 15 N, not far above the spring's 12 N, 7 became successes, which suggests that a force that holds steady as the bottle settles matters more than its size.
+- **The stack misjudges where the bottle's middle is.** One camera sees one side of a bottle that is 9.5 cm long and 5 to 5.8 cm thick. 12 failed grasps closed within reach of one end of the wide face or across the long axis, which the 8 cm hand cannot span. Force does not help these: 1 of the 12 succeeded at 35 N. With a second view as well as 35 N, 10 of the 12 succeeded, and 39 of the 50 against 30 with one view at 35 N. The second view changes which grasp is chosen in other scenes too: against one view at 35 N it gained 16 and lost 7.
+- **The collision shape is a convex hull.** The hull is 5.8 cm thick where the bottle's waist is 5.0 cm, and it turns the step under the neck into a cone. With the bottle split into 19 convex parts (CoACD, threshold 0.02) the camera and the physics both change, and 25 of 50 succeeded at the default force and 33 at 35 N (5 gained and 2 lost against the hull at 35 N). The default is unchanged. The split that `scripts/fetch_assets.py` would make (threshold 0.05) has 3 parts and was not tried.
+- **Motion and mass are not the cause by themselves.** Half the joint speed gained 4 and lost 4. The mass of 603 g is YCB's published figure (Calli et al. 2017, Table 1), so halving it only shows that holding is limited by force.
 
-Friction is not too low: MuJoCo takes the larger of the two coefficients, 1.5, which is high for rubber on a plastic bottle. No real value was measured. At 1.0, 11 of 50 succeeded.
+Friction does not explain the failures either. MuJoCo takes the larger of the two coefficients, 1.5, and at 1.0 only 11 of 50 succeeded. No real value was measured.
 
 **The fix for the force.** `GripperConfig.grip_force` holds a set force per finger once the fingers have closed, down to an opening of 1 cm. It is off by default; the `grip-force-35` variant sets 35 N, which is in the manual's range on either reading. Against `default` on the same seeds (`results/mustard/`):
 
@@ -625,7 +625,7 @@ Friction is not too low: MuJoCo takes the larger of the two coefficients, 1.5, w
 | 200 to 239, development | 77 of 120 | 82 of 120 | 5 | 0 | 9 to 13 of 23 |
 | 500 to 539, not run before | 77 of 120 | 81 of 120 | 4 | 0 | 7 to 11 of 21 |
 
-All the gains but one (a sugar box) are the mustard bottle. No trial collided. Making 35 N the default would change every held-out number above, which has not been done.
+All the gains but one (a sugar box) are the mustard bottle. No trial collided. The exact McNemar p is 0.06 and 0.13, so neither set alone rules out chance, though neither lost a trial. Making 35 N the default would change every held-out number above, which has not been done.
 
 ## How these were checked
 
