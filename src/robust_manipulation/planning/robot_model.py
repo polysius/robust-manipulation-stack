@@ -275,6 +275,12 @@ class PandaModel:
         hand_front = self._spheres.local_centers[hand, 2] + self._spheres.radii[hand]
         self.palm_clearance = float(TCP_OFFSET[2] - hand_front.max())
         self._self_pairs = self._self_collision_pairs()
+        self._finger_vertices = {
+            self._model.body(name).id: np.unique(
+                collision_triangles(self._model, self._model.body(name).id).reshape(-1, 3), axis=0
+            )
+            for name in FINGER_BODIES
+        }
 
     def collision_spheres(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Centers (S, 3) and radii (S,) of the spheres covering the arm at q."""
@@ -283,6 +289,20 @@ class PandaModel:
         rotations = self._data.xmat[body_ids].reshape(-1, 3, 3)
         offsets = np.einsum("sij,sj->si", rotations, self._spheres.local_centers)
         return self._data.xpos[body_ids] + offsets, self._spheres.radii.copy()
+
+    def finger_vertices(self, q: np.ndarray) -> np.ndarray:
+        """Corners (V, 3) of the open fingers' collision shapes at q.
+
+        The shapes are flat-faced, so the lowest point over a plane is one of these:
+        unlike the spheres, they reach no further than the fingers do.
+        """
+        self._forward(q)
+        return np.concatenate(
+            [
+                self._data.xpos[body] + vertices @ self._data.xmat[body].reshape(3, 3).T
+                for body, vertices in self._finger_vertices.items()
+            ]
+        )
 
     def self_collides(self, q: np.ndarray) -> bool:
         """Whether spheres of two links that are not neighbors overlap."""

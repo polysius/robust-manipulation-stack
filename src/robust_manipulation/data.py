@@ -106,6 +106,25 @@ class VoxelGrid:
         return np.all((indices >= 0) & (indices < upper), axis=-1)
 
 
+@dataclass(frozen=True)
+class TableFloor:
+    """The table's surface as a bound on how low the fingers may go.
+
+    It is held twice, as the level surface the stack believes in and as the plane
+    fitted to the cloud. A height counts from whichever is higher at that spot, so
+    neither a wrong belief nor a low fit alone lets a finger down further.
+    """
+
+    believed_top: float
+    normal: np.ndarray  # (3,) upward unit normal of the fitted plane
+    offset: float  # the fitted plane is the points p with normal . p = offset
+    clearance: float  # meters the fingers keep above it
+
+    def height_above(self, points: np.ndarray) -> np.ndarray:
+        """(N,) height of each point (N, 3) above the higher of the two surfaces."""
+        return np.minimum(points[:, 2] - self.believed_top, points @ self.normal - self.offset)
+
+
 @dataclass
 class CollisionGrid:
     """What the planner collides against, after D1's threshold and D2's rules.
@@ -124,6 +143,9 @@ class CollisionGrid:
     finger_blocked: np.ndarray  # (nx, ny, nz) bool, blocked for the finger links
     finger_distance: np.ndarray  # (nx, ny, nz) float32
     revision: int = 0  # bumped on every map update, for lazy edge caches
+    # Set when the table's voxels are left out of the finger field. The fingers'
+    # true shape must then stay above this floor, which takes their place.
+    finger_floor: TableFloor | None = None
 
     def distance_at(self, points: np.ndarray, fingers: bool = False) -> np.ndarray:
         """Distance (N,) from each point to the nearest blocked voxel.

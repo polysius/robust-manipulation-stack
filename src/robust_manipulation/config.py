@@ -128,6 +128,17 @@ class MapConfig:
     # so it does nothing with that switched off.
     fingers_enter_unknown: bool = False
     link_padding: float = 0.01  # D1: meters added to every collision sphere
+    # During approach, closing and lift, check the fingers against the table's plane with
+    # their true shape, instead of with their padded spheres against the table's voxels.
+    # The spheres reach 6 mm past the real fingertips, and padding and voxel size add
+    # about 2 cm more, so no grasp of a thin object lying flat passes (grasps of one sit
+    # at 1 to 2 cm, and the spheres need 3.4 cm). Everything that stands higher than one
+    # voxel above the table still blocks the spheres.
+    fingers_to_table_plane: bool = False
+    # Meters the true finger shape keeps above the table. It covers the simulated cell's
+    # table height error (up to 3 mm), tilt and encoder error (about 1 mm each). The
+    # fingertips are 9 mm below the grasp point, so it lets grasps down to 14 mm.
+    finger_table_clearance: float = 0.005
 
 
 @dataclass

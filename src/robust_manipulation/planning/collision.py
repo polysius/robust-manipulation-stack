@@ -75,6 +75,8 @@ class GridChecker:
             if not self._spheres_clear(centers[spheres], radii[spheres], fingers):
                 return False
 
+        if self.grid.finger_floor is not None and not self._fingers_above_floor(q):
+            return False
         if self.attached_spheres is not None and not self._attached_object_clear(q):
             return False
         return not self.robot.self_collides(q)
@@ -99,6 +101,10 @@ class GridChecker:
     def _spheres_clear(self, centers: np.ndarray, radii: np.ndarray, fingers: bool) -> bool:
         distances = self.grid.distance_at(centers, fingers=fingers)
         return bool(np.all(distances > radii + self.padding))
+
+    def _fingers_above_floor(self, q: np.ndarray) -> bool:
+        floor = self.grid.finger_floor
+        return bool(np.all(floor.height_above(self.robot.finger_vertices(q)) >= floor.clearance))
 
     def _attached_object_clear(self, q: np.ndarray) -> bool:
         centers_in_tcp, radii = self.attached_spheres
