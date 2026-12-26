@@ -511,14 +511,18 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--no-oracle", action="store_true", help="skip the false-blocked oracle")
     parser.add_argument("--out", type=Path, help="JSON-lines output (default: results/eval-<time>.jsonl)")
     parser.add_argument("--summarize", type=Path, help="only summarize an existing JSON-lines file")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip the trials --out already holds, to finish a run that was cut off",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = _parse_args()
     if args.summarize:
-        records = [json.loads(line) for line in args.summarize.read_text().splitlines() if line]
-        print(format_summary(summarize(records)))
+        print(format_summary(summarize(_read_records(args.summarize))))
         return
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -529,10 +533,34 @@ def main() -> None:
         for scene_type in args.scene_types
         for seed in range(args.first_seed, args.first_seed + args.trials)
     ]
+    if args.resume:
+        done = _recorded_trials(out_path)
+        jobs = [job for job in jobs if _trial_key(job) not in done]
     print(f"{len(jobs)} trials, writing {out_path}", flush=True)
     records = run_jobs(jobs, out_path, args.workers)
+    if args.resume:
+        records = _read_records(out_path)  # the summary covers the earlier trials too
     print()
     print(format_summary(summarize(records)))
+
+
+def _trial_key(job: Job) -> tuple:
+    return (job.variant, job.scene_type, job.seed, job.object_set)
+
+
+def _read_records(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
+def _recorded_trials(path: Path) -> set[tuple]:
+    """The trials a results file already holds. Records written before object sets
+    existed were all drawn from the development set."""
+    if not path.exists():
+        return set()
+    return {
+        (r["variant"], r["scene_type"], r["seed"], r.get("object_set", "development"))
+        for r in _read_records(path)
+    }
 
 
 if __name__ == "__main__":
