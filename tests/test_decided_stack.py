@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from robust_manipulation.config import StackConfig, decided_stack
 from robust_manipulation.evaluation.run import VARIANTS
 
@@ -23,3 +25,16 @@ def test_the_decided_stack_leaves_the_defaults_and_the_cell_alone():
     assert decided.segmentation.geometric and decided.gripper.grip_force == 35.0
     assert decided.map.fingers_enter_unknown
     assert decided.map.unknown_policy == default.map.unknown_policy == "occupied"
+
+
+def test_the_worse_cells_change_only_the_imperfections():
+    for stack in ("default-realistic", "decided-realistic"):
+        measured = VARIANTS[stack](StackConfig())
+        worse = VARIANTS[f"{stack}-2x"](StackConfig())
+
+        assert replace(worse, imperfections=measured.imperfections) == measured
+        assert worse.imperfections.extrinsic_error_scale == 2
+        assert worse.imperfections.table_tilt_degrees == 2 * measured.imperfections.table_tilt_degrees
+        assert worse.imperfections.encoder_offset == tuple(
+            2 * bound for bound in measured.imperfections.encoder_offset
+        )

@@ -474,7 +474,7 @@ def _capture_view(
     noise_rng: np.random.Generator,
 ) -> list[SensorFrame]:
     """One camera's frames, all with the same calibration error from `rng`."""
-    error = draw_extrinsic_error(rng, view_config)
+    error = draw_extrinsic_error(rng, view_config, scene.config.imperfections.extrinsic_error_scale)
     # The arm holds still while the frames are taken, and it holds no object: a trial
     # senses before its first grasp, and again only after opening on a failed one.
     robot_filter = None

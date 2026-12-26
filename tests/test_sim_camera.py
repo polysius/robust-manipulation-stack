@@ -88,6 +88,26 @@ def test_extrinsic_error_draw_has_the_configured_spread():
     )
 
 
+def test_the_extrinsic_error_scale_multiplies_the_same_draw():
+    config = StackConfig().camera
+
+    def draw(**scale):
+        return draw_extrinsic_error(np.random.default_rng(3), config, **scale)
+
+    unscaled, once, twice = draw(), draw(scale=1.0), draw(scale=2.0)
+
+    assert np.array_equal(once.translation, unscaled.translation)
+    assert np.array_equal(once.rotation, unscaled.rotation)
+    assert np.array_equal(twice.translation, 2.0 * unscaled.translation)
+    np.testing.assert_allclose(
+        Rotation.from_matrix(twice.rotation).as_rotvec(),
+        2.0 * Rotation.from_matrix(unscaled.rotation).as_rotvec(),
+    )
+    # The unscaled draw is still the one every recorded run made.
+    rng = np.random.default_rng(3)
+    assert np.array_equal(unscaled.translation, rng.normal(0.0, config.extrinsic_position_sigma, 3))
+
+
 @pytest.mark.parametrize("distance", [0.6, 1.6])
 def test_axial_noise_and_dropout_match_the_config(distance):
     config = StackConfig().camera
