@@ -66,7 +66,8 @@ TARGET_CANDIDATES = (
     "061_foam_brick",
 )
 # Targets may come from either set. The stack was diagnosed and tuned on the development
-# targets; the held-out ones measure it on objects it has not seen and are not for tuning.
+# targets. The held-out ones were added to measure it on objects it had not seen; their
+# first run then served a diagnosis, so they count as development objects since.
 TARGET_SETS = {
     "development": TARGET_CANDIDATES,
     "held-out": assets.HELD_OUT_YCB_OBJECTS,
