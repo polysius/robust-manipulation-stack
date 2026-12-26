@@ -172,8 +172,22 @@ VARIANTS |= {
 # The hand pressing with a force the real Franka Hand is rated for, instead of the
 # actuator spring's. 35 N per finger lies in the manual's 30 to 70 N and is half of
 # 70 N, so it is in range whether that figure counts one finger or both.
+def _grip_force_35(config):
+    return replace(config, gripper=replace(config.gripper, grip_force=35.0))
+
+
+VARIANTS |= {"grip-force-35": _grip_force_35}
+
+# With realistic imperfections and no step reading the segmentation image: the robot
+# filter and self-calibration take the robot's pixels from the joint state, and the
+# target is found from geometry above the fitted table.
 VARIANTS |= {
-    "grip-force-35": lambda config: replace(config, gripper=replace(config.gripper, grip_force=35.0)),
+    "no-labels-realistic": lambda config: _plane_segmentation(
+        VARIANTS["joint-state-filter-self-calibrated-robust-realistic"](config)
+    ),
+    "no-labels-grip-force-35-realistic": lambda config: _grip_force_35(
+        VARIANTS["no-labels-realistic"](config)
+    ),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
