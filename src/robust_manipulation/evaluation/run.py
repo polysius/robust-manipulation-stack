@@ -33,7 +33,7 @@ from robust_manipulation.evaluation.segment_score import SegmentScore
 from robust_manipulation.evaluation.stats import wilson_interval
 from robust_manipulation.pipeline import run_trial
 from robust_manipulation.planning.robot_model import PandaModel
-from robust_manipulation.sim.scene import sample_scene_spec
+from robust_manipulation.sim.scene import TARGET_SETS, sample_scene_spec
 
 
 def _with_map(**changes):
@@ -195,17 +195,76 @@ VARIANTS |= {
     "no-labels-grip-force-35-realistic": lambda config: _grip_force_35(_no_labels_realistic(config)),
 }
 
+# Grasps proposed on the target's points completed by mirror symmetry, alone and
+# with the held grip force.
+_symmetry_completion = _with_grasp(symmetry_completion=True)
+VARIANTS |= {
+    "symmetry-completion": _symmetry_completion,
+    "symmetry-completion-grip-force-35": lambda config: _symmetry_completion(_grip_force_35(config)),
+}
+
 # The decided stack (config.decided_stack), in a perfect cell and in one with the
-# imperfections, and with D2 loosened so the fingers may enter unknown space.
+# imperfections. Its fingers-in-unknown loosening was chosen on seeds 200 to 239, where
+# these names held the stack before the loosening (now no-labels-grip-force-35-realistic)
+# and the stack with it (now decided-realistic, kept under its old name too).
 _realistic = _with_imperfections(REALISTIC, self_calibrate=True)
 VARIANTS |= {
     "decided": decided_stack,
     "decided-realistic": lambda config: decided_stack(_realistic(config)),
-    "decided-fingers-in-unknown": lambda config: VARIANTS["fingers-in-unknown"](decided_stack(config)),
-    "decided-fingers-in-unknown-realistic": lambda config: VARIANTS["fingers-in-unknown"](
-        decided_stack(_realistic(config))
+    "decided-fingers-in-unknown": decided_stack,
+    "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
+}
+
+# The decided stack with up to three grasp attempts, to weigh regrasping inside it.
+_regrasp = VARIANTS["regrasp"]
+VARIANTS |= {
+    "decided-regrasp": lambda config: _regrasp(decided_stack(config)),
+    "decided-regrasp-realistic": lambda config: _regrasp(VARIANTS["decided-realistic"](config)),
+}
+
+
+def _with_grip_force(force: float | None):
+    """A held force per finger in newtons, or None for the hand's own spring."""
+    return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
+
+
+# The decided stack with the hand's spring and with a lower held force, because the 35 N
+# chosen on the development targets lost light, round targets it had not seen.
+VARIANTS |= {
+    "decided-spring-realistic": lambda config: _with_grip_force(None)(VARIANTS["decided-realistic"](config)),
+    "decided-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
+        VARIANTS["decided-realistic"](config)
     ),
 }
+
+
+def _scaled_imperfections(imperfections: dict, factor: float) -> dict:
+    """The cell made `factor` times worse, while what the stack believes about it stays put.
+
+    Every size is multiplied, and so is the true camera pose error.
+    """
+
+    def scaled(size):
+        if isinstance(size, tuple):
+            return tuple(factor * bound for bound in size)
+        return factor * size
+
+    worse = {name: scaled(size) for name, size in imperfections.items()}
+    return worse | {"extrinsic_error_scale": factor}
+
+
+def _decided_in_cell(imperfections: dict):
+    realistic = _with_imperfections(imperfections, self_calibrate=True)
+    return lambda config: decided_stack(realistic(config))
+
+
+# The two "-realistic" stacks in a cell two and three times worse, for the robustness curve.
+for factor in (2, 3):
+    worse_cell = _scaled_imperfections(REALISTIC, factor)
+    VARIANTS |= {
+        f"default-realistic-{factor}x": _with_imperfections(worse_cell, self_calibrate=False),
+        f"decided-realistic-{factor}x": _decided_in_cell(worse_cell),
+    }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
@@ -222,6 +281,7 @@ class Job:
     scene_type: str
     seed: int
     run_oracle: bool
+    object_set: str = "development"  # a key of scene.TARGET_SETS
 
 
 _robot: PandaModel | None = None
@@ -238,11 +298,21 @@ def _robot_model() -> PandaModel:
 def run_job(job: Job) -> dict:
     """One trial as a JSON-ready record. Errors are recorded, not raised, so one
     bad scene does not end an overnight run."""
-    record = {"variant": job.variant, "scene_type": job.scene_type, "seed": job.seed}
+    record = {
+        "variant": job.variant,
+        "scene_type": job.scene_type,
+        "seed": job.seed,
+        "object_set": job.object_set,
+    }
     started = time.perf_counter()
     try:
         config = VARIANTS[job.variant](StackConfig())
-        spec = sample_scene_spec(np.random.default_rng(job.seed), config, **SCENE_TYPES[job.scene_type])
+        spec = sample_scene_spec(
+            np.random.default_rng(job.seed),
+            config,
+            object_set=job.object_set,
+            **SCENE_TYPES[job.scene_type],
+        )
         record["target"] = spec.target
         # A separate stream for noise and sampling, so variants share each scene exactly.
         trial_rng = np.random.default_rng([job.seed, 1])
@@ -406,6 +476,12 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--variants", nargs="+", default=["default"], choices=sorted(VARIANTS))
     parser.add_argument("--scene-types", nargs="+", default=["open", "hidden", "beside"], choices=sorted(SCENE_TYPES))
+    parser.add_argument(
+        "--object-set",
+        default="development",
+        choices=sorted(TARGET_SETS),
+        help="the objects targets are drawn from",
+    )
     parser.add_argument("--trials", type=int, default=20, help="seeds per variant and scene type")
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=1, help="parallel processes")
@@ -425,7 +501,7 @@ def main() -> None:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out_path = args.out or Path("results") / f"eval-{stamp}.jsonl"
     jobs = [
-        Job(variant, scene_type, seed, run_oracle=not args.no_oracle)
+        Job(variant, scene_type, seed, run_oracle=not args.no_oracle, object_set=args.object_set)
         for variant in args.variants
         for scene_type in args.scene_types
         for seed in range(args.first_seed, args.first_seed + args.trials)

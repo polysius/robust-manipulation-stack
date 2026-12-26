@@ -2,7 +2,7 @@
 
 Answers to the four open questions from the README. D1 and D2 decide how the occupancy map talks to the PRM planner. D3 decides what the planner's sampler is, and D4 what the evaluation runs on.
 
-Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed". The sampler study changed when D3's end-biased samples are drawn, which also awaits review. On 2026-12-26 the owner gave the agent the open decisions; those it took are marked **Decided** below, each with how to undo it ("The decided stack").
+Status: D1 and D2 accepted by the owner on 2026-12-25. D3 and D4 proposed on 2026-12-25; the first implementation follows them, and the owner can still override either. The first integration added one sentence to D2's cell model, which awaits the owner's review; it and the other integration changes are listed in "What the first integration changed". The sampler study changed when D3's end-biased samples are drawn, which also awaits review. On 2026-12-26 the owner gave the agent the open decisions; those it took are marked **Decided** below, each with how to undo it ("The decided stack"). One of them amends D2: the finger links may enter unknown space. One was reopened when objects the stack had not seen contradicted it.
 
 ### Waiting on the owner
 
@@ -10,10 +10,10 @@ What the evaluations settled, and what they leave for the owner to decide. Each 
 
 - **Confirm or revert:** D2's cell model now frees unknown space outside the table's column ("What the first integration changed").
 - **Confirm or revert:** D3's end-biased samples are drawn only when the roadmap has no route without them ("D3's sampler study").
-- **Decide:** whether to loosen D2 so the fingers may enter any unknown space. It gives 6 of the 15 beside scenes D2 gives up a reachable grasp, 2 of which succeed end to end, with no collision in that small sample, but it breaks "nothing else is freed" ("Second evaluation"). The stakes grew with the guarded approach: treating all unknown space as free now succeeds in 37 of 50 beside scenes against D2's 20, with 5 collisions against none ("Third evaluation"). Run end to end over 100 beside scenes, half of them held out, the fingers-only loosening succeeds in 57 against D2's 49 with no collision, while all unknown space free gets 75 with 11 collisions ("Fingers in unknown space, end to end"). It is being tested inside the decided stack ("The decided stack").
+- **Decided:** the fingers may enter any unknown space during approach, closing and lift. That amends D2's "nothing else is freed" for the finger links only; the hand, the rest of the arm, transit and the planned pre-grasp keep D2's rules. Over 100 beside scenes it gained 8 and lost none against D2, with no collision, while treating all unknown space as free got 75 against 49 with 11 collisions ("Fingers in unknown space, end to end"). Inside the decided stack on the development seeds it gained 8 and lost 1 (96 against 89 of 120, p 0.04), 6 of the gains in beside scenes, with no collision ("The decided stack"). To undo it, remove the `map` line from `decided_stack`.
 - **Decide:** whether a second fixed camera belongs in the cell (D4). With D2 unchanged and the extra camera registered to the first, it raised beside-scene success from 42% to 56% with no collisions, and hidden scenes went 12 against 13 of 20 ("A second view"). Left to the owner because it means buying and mounting hardware; the agent recommends it if the cell can take one.
 - **Decided:** the weighted self-calibration is part of the decided stack ("The decided stack"). In a perfect simulation the first fit cuts the pose error against the robot about tenfold and, over 230 scenes, half of them held out, gains 30 and loses 12 against the default (p below 0.01), with no collisions. With realistic imperfections its gain disappears, 77 against 78 of 120: a robot model 1 to 2 mm and 1 to 2% off per link leaves about 10 mm of error at the objects, against 13 mm with no correction. A fit weighted by the calibration error the cell expects cuts that to 1.7 mm, and with all four imperfections from 11.6 mm to 3.3 mm. Over 240 held-out scenes with them it succeeds in 161 against the default's 142 (33 gained, 14 lost, p 0.008) and the first fit's 149 (21 and 9, p 0.04), with no collisions; on one of its two sets alone the gain is 83 against 78 (p 0.41). The evidence favors the weighted fit over the first fit and over none. Before turning it on for a real cell, set its prior from the spread of that cell's calibration and check the robot model against the robot's own depth images ("Correcting each camera against the table and the robot").
-- **Decided:** a held grip force of 35 N per finger is part of the decided stack ("The decided stack"). Menagerie's finger spring, already scaled by 10, presses about 14 N per finger on the mustard bottle's body, about 27 N for the hand, just under the 30 to 70 N the Franka Hand's manual gives, which likely counts both fingers. Holding 35 N per finger, the manual's 70 N for the hand, gains 5 and 4 trials over two sets of 120 scenes and loses none (p 0.06 and 0.13), all but one of them the mustard bottle, with no collisions. In replays a lower held force did most of that: 15 N per finger rescued 7 of the 10 mustard failures that 35 N rescued. The evidence and the manual favor a held force ("Why the mustard bottle's grasps fail"). The original defaults stay, so every number in this record stands.
+- **Reopened:** the held grip force of 35 N per finger. On the development objects it gains 5 and 4 trials over two sets of 120 scenes and loses none, all but one of them the mustard bottle, with no collisions. Menagerie's finger spring presses about 14 N per finger on that bottle, about 27 N for the hand, just under the 30 to 70 N the Franka Hand's manual gives, which likely counts both fingers ("Why the mustard bottle's grasps fail"). On eight objects the stack was not developed on, the held force loses light, round objects and the banana: the 74 decided trials there that reached closing, rerun with the spring, gain 24 and lose none ("Objects the stack was not developed on"). A study of the spring, 15 N and 35 N on both object sets is running. Until it ends `decided_stack` keeps 35 N, and the original defaults stay, so every number in this record stands.
 - **Settled by the data, no action needed:** D1's risk-aware version is not called for, since the threshold barely changes outcomes ("D1's threshold sweep"); uniform stays D3's sampler ("D3's sampler study"); D2's rules are needed, since without them no trial finds a grasp.
 
 Term numbers below refer to the ranked list in `docs/reframe.md`. D1 and D2 assume a fixed camera that sees the scene from one pose, as in a tabletop cell. A wrist camera that re-senses during the motion would reopen D2.
@@ -645,17 +645,81 @@ Friction does not explain the failures either. MuJoCo takes the larger of the tw
 
 All the gains but one (a sugar box) are the mustard bottle. No trial collided. The exact McNemar p is 0.06 and 0.13, so neither set alone rules out chance, though neither lost a trial. Making 35 N the default would change every held-out number above, which has not been done.
 
+## Completing the target's hidden side
+
+One camera sees one side of the target, and on the mustard bottle that put 12 of 50 failed grasps near one end of its wide face or across it ("Why the mustard bottle's grasps fail"). With `GraspConfig.symmetry_completion` (merged in bad899e, off by default), `grasping/shape_completion.py` mirrors the target's points through a vertical plane before grasps are proposed, after Bohg and others' "Mind the gap" (ICRA 2011). It tries 147 planes, turned up to 45° from the camera's view of the target and 0 to 10 cm behind the seen points. A plane loses when mirrored points would have been seen in front of a measured surface, ties go to the smallest completed footprint, and some mirrored point must lie within 1 cm of a seen one. The completed points only feed grasp proposal; the map and the reachability checks are unchanged.
+
+The last rule was added after the first development run, in which planes far behind the target won by hiding the copy where no depth reading could contradict it. That run gained 11 and lost 10 against the default on seeds 200 to 239 (78 against 77); with the rule, 82 against 77 (11 and 6, p 0.33). Because the rule was chosen on those seeds, it was then run once on seeds 500 to 539, unchanged: 79 against the default's 77 (7 gained, 5 lost, p 0.77), and with the 35 N grip 82 against 81 (7 and 6). No trial collided (`results/symmetry/`).
+
+It helps the mustard bottle on both seed sets, 9 to 14 of 23 and 7 to 11 of 21, and moves the middle of its footprint from a median 23 mm off the true middle to 14 mm. On the other four targets the middle barely moves, and they gain nothing or lose a little. Over all targets it is not distinguishable from chance, so it stays off. The first planned grasp moved by more than 1 cm or 20° in 47 of 120 development trials, so the option changes many outcomes in both directions for little net effect.
+
 ## The decided stack
 
 On 2026-12-26 the owner gave the agent the open decisions. `config.decided_stack()` turns on, over the original defaults, what the evidence favored:
 
 - **The weighted camera self-calibration**, the one part with a clear gain: over 240 held-out scenes with realistic imperfections, 161 against the default's 142 (p 0.008; "A fit that tolerates model mismatch").
 - **The robot filter from the joint state, and the table and the target found from geometry.** Neither changes success (78 against 78; 82 against 81), but together they remove every read of the simulator's labels, which a real cell does not have. With equal results, the version a real cell can run wins ("The robot filter from the joint state", "No labels at all").
-- **A held grip force of 35 N per finger**, within the hand's rated force: 9 gained and none lost over 240 scenes, nearly all the mustard bottle ("Why the mustard bottle's grasps fail").
+- **A held grip force of 35 N per finger**, within the hand's rated force: 9 gained and none lost over 240 scenes, nearly all the mustard bottle ("Why the mustard bottle's grasps fail"). Reopened since: it loses round objects the stack had not seen ("Objects the stack was not developed on").
+- **The fingers allowed into unknown space**, the loosening of D2 the owner list describes, chosen inside the preset as the next paragraph but one describes.
 
-`StackConfig()` keeps the original defaults so that every recorded run replays. The variants `decided` and `decided-realistic` run the preset in a perfect cell and with the imperfections; with them it is the `no-labels-grip-force-35-realistic` run above, 83 of 120 on seeds 400 to 439 against the default's 77 (10 gained, 4 lost, p 0.18). To undo a part, remove its line from `decided_stack`.
+`StackConfig()` keeps the original defaults so that every recorded run replays. The variants `decided` and `decided-realistic` run the preset in a perfect cell and with the imperfections. Without the fingers loosening it is the `no-labels-grip-force-35-realistic` run above, 83 of 120 on seeds 400 to 439 against the default's 77 (10 gained, 4 lost, p 0.18). To undo a part, remove its line from `decided_stack`.
 
-Still open inside it is whether the fingers may enter unknown space, the loosening of D2 that the owner list describes. `decided-fingers-in-unknown-realistic` is compared with `decided-realistic` on the development seeds 200 to 239, the loosening is kept only if it gains with no collision, and the result is then evaluated on seeds 600 to 679, which no run has used.
+**The fingers in unknown space.** The loosening was tried inside the preset on the development seeds 200 to 239 with realistic imperfections, with the rule that it stays only if it gains with no collision (`results/decided/dev-200.jsonl`). It succeeded in 96 of 120 against 89 without it: 8 gained and 1 lost (p 0.04), 6 of the gains in beside scenes, which went from 21 to 27. No trial collided and no planned path collided in ground truth. The hand touched the target before closing in 7 trials against 3. It joined `decided_stack` in commit 489885c. In that file `decided-realistic` names the preset before the loosening, today's `no-labels-grip-force-35-realistic`, and `decided-fingers-in-unknown-realistic` the preset with it. Against the default with imperfections on the same seeds the preset gains 21 and loses 3 (96 against 78), but those seeds also chose its parts, so the held-out run below is the measure.
+
+**Held out.** Seeds 600 to 679 had not been used by any run. The preset against the original defaults, 240 scenes each (`results/decided/`):
+
+| Cell | Scenes | Default | Decided | Gained | Lost | McNemar p |
+|---|---|---|---|---|---|---|
+| Realistic imperfections | open | 56 | 61 | 7 | 2 | 0.18 |
+| | hidden | 53 | 61 | 11 | 3 | 0.06 |
+| | beside | 28 | 46 | 20 | 2 | 0.0001 |
+| | all | 137 | 168 | 38 | 7 | below 0.0001 |
+| Perfect | open | 54 | 59 | 6 | 1 | 0.13 |
+| | hidden | 52 | 59 | 10 | 3 | 0.09 |
+| | beside | 30 | 44 | 17 | 3 | 0.003 |
+| | all | 136 | 162 | 33 | 7 | below 0.0001 |
+
+No trial collided and no planned path collided in ground truth. With the imperfections the preset fails fewer grasps than the default (32 against 53) and more often finds one (32 trials without a grasp against 44); 8 trials found no plan against 6. The mustard bottle gains most, 47 against 26 of its 75 trials, then the soup can, 28 against 22 of 35. The sugar box and the foam brick barely change. Neither stack does worse with the imperfections than without them on these seeds (168 against 162, p 0.26; 137 against 136), so at these sizes the camera's own pose error, present in both cells, likely matters more than the four imperfections.
+
+**Regrasping inside it.** With up to three grasp attempts (`decided-regrasp-realistic`), the preset gains and loses nothing on the development seeds: 96 of 120 either way (`results/decided-regrasp/dev-200.jsonl`). The gripper saw 5 of the 8 failed grasps and no retry succeeded. 5 of the 8 held the object after the lift and lost it later, during the transfer, which the width check after the lift cannot see. The 118 trials with at most one attempt match the run without regrasping in outcome and in every count but one: hidden 224 saw its failure, then found no plan for a second grasp, which added 100 collision checks. Regrasping stays off.
+
+## How far the cell can drift
+
+How fast does success fall when the real cell is worse than the stack believes? The variants `default-realistic-2x` and `decided-realistic-2x`, and the same with `3x`, multiply every realistic imperfection and the true camera pose error by two or three (commit a13d4eb). The stack keeps believing the original sizes: `ImperfectionConfig.extrinsic_error_scale` grows the pose error after it is drawn, so the weighted self-calibration's prior stays at 5 mm and 0.5°. Seeds 600 to 639, 120 scenes per row (`results/robustness-curve/`; the first two rows are those seeds of the held-out runs above):
+
+| Cell | Default | Decided | Gained | Lost | McNemar p | Collided, default and decided |
+|---|---|---|---|---|---|---|
+| Camera pose error only | 64 | 77 | 16 | 3 | 0.004 | 0 and 0 |
+| Realistic | 65 | 86 | 24 | 3 | below 0.0001 | 0 and 0 |
+| Twice as bad | 53 | 74 | 25 | 4 | 0.0001 | 4 and 2 |
+| Three times as bad | 29 | 45 | 23 | 7 | 0.005 | 6 and 2 |
+
+The preset stays ahead by 13 to 21 scenes at every size, and its failures change in kind. From realistic to three times as bad, the default fails more grasps (30, 39 and 60), while the preset's failed grasps stay level (17, 17 and 16) and it more often finds no plan (0, 9 and 31) or no grasp (17, 18 and 26). Where the default acts and fails, the preset more often declines to act. Why its planning fails at three times was not traced. Collisions appear at twice the sizes, and so do planned paths that collide in ground truth: 4 and 2 of them, then 8 and 2 at three times. Self-calibration drops a correction that moves the cloud more than 5 cm or turns it more than 3° (`mapping/self_calibration.py`); how often the three-times draws hit that limit was not counted. The preset got 77 in the perfect cell and 86 with imperfections on these 40 seeds, a gap the full 80 seeds shrink to 162 against 168, so a single row here carries about that much noise.
+
+## Objects the stack was not developed on
+
+Every target so far came from five objects, and the mustard bottle's failures shaped the grip force. Eight more YCB objects now form a second target set (`--object-set held-out`, commit 3898f92): the gelatin box, banana, apple, lemon, orange, large marker, tennis ball and Rubik's cube, with masses from Calli et al. 2015 in IEEE Robotics & Automation Magazine, Table 2, the source of every YCB object mass the scenes use (Sources). Each fits the 80 mm stroke from above as it rests; the pudding box and the tuna can do not and were left out. The banana gets convex parts, since its hull would fill the inside of its curve. Distractors, occluders and hidden objects stay the development ones, and development scenes are unchanged.
+
+On seeds 700 to 739 with realistic imperfections (`results/heldout-objects/heldout-700.jsonl`), both stacks do far worse than on the development objects: the default succeeds in 48 of 120, and the preset before the fingers loosening in 41 (15 gained, 22 lost, p 0.32), with no collision. Per target, successes for the default, the preset and the preset with the hand's spring:
+
+| Target | Trials | Default | Decided | Decided with the spring |
+|---|---|---|---|---|
+| Gelatin box | 5 | 0 | 0 | 0 |
+| Banana | 17 | 6 | 2 | 8 |
+| Apple | 18 | 10 | 14 | 14 |
+| Lemon | 17 | 11 | 6 | 11 |
+| Orange | 18 | 10 | 6 | 15 |
+| Large marker | 17 | 0 | 0 | 0 |
+| Tennis ball | 20 | 5 | 7 | 11 |
+| Rubik's cube | 8 | 6 | 6 | 6 |
+
+Replays found three causes:
+
+- **The held force loses light, round objects.** The 74 decided trials that reached closing were rerun with the hand's spring in place of 35 N (`spring-grip-700.jsonl`). Their grasps and plans are the same, and the spring gains 24 and loses none: the orange 9, the banana 6, the lemon 5 and the tennis ball 4. With the 46 trials that never closed unchanged, that is 65 of 120 against the default's 48 (25 gained, 8 lost). This comparison was chosen after seeing the failures, so it is a diagnosis, not a confirmation. 8 of the 10 failed oranges closed at 50 to 58 mm on a 72 mm fruit and held it after the lift, so they were lost later, during the transfer; the replays put those grasps above the fruit's middle. That a steady force pushes the pads off a curved surface is a guess that was not tested.
+- **Low objects cannot be grasped.** The marker, 19 mm tall, failed all 17 trials with either stack although segmentation found it (median recall 0.97). Every top-down grasp low enough to hold it was blocked in the map, while a scripted grasp at 12 mm lifts it in simulation, so the limit is the planner's collision model, not the hand. The gelatin box failed all 5: its 73 mm side measured 77 to 79 mm, over the stroke once the 5 mm margin is added.
+- **Beside scenes found no grasp in 25 of 40** with either stack, against 12 on the development objects. The marker and the gelatin box account for part of that.
+
+These objects have now served a diagnosis, so they count as development objects from here on. The grip force is reopened (owner list), a fix for low grasps is being built, and a third object set is being kept untouched for the final check.
 
 ## How these were checked
 
@@ -699,6 +763,8 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | The same with realistic imperfections: 80 against 77, 4 and 1 | `segmentation-plane/heldout-400-default-realistic.jsonl`, `segmentation-plane/heldout-400-geometric-segmentation-plane-realistic.jsonl` | `default-realistic`, `geometric-segmentation-plane-realistic` |
 | Plane fit, weighted fit and imperfections against labels: 81 against 82, 0 and 1 | `segmentation-plane/heldout-400-self-calibrated-robust-realistic.jsonl`, `segmentation-plane/heldout-400-geometric-segmentation-plane-robust-realistic.jsonl` | `self-calibrated-robust-realistic`, `geometric-segmentation-plane-robust-realistic` |
 | The same against the default with imperfections: 81 against 77, 8 and 4; the weighted fit alone, 82 against 77, 9 and 4 | `segmentation-plane/heldout-400-default-realistic.jsonl` and the two files above | `default-realistic`, `geometric-segmentation-plane-robust-realistic`; `default-realistic`, `self-calibrated-robust-realistic` |
+| Symmetry completion, development seeds 200 to 239: 82 against 77, 11 and 6; before the rule that the halves meet, 78, 11 and 10 | `heldout-selfcal/heldout-200.jsonl`, `symmetry/dev-200.jsonl` (`symmetry/dev-200-v1.jsonl` before the rule) | `default`, `symmetry-completion` |
+| The same on seeds 500 to 539: 79 against 77, 7 and 5; with the 35 N grip against the grip alone, 82 against 81, 7 and 6 | `mustard/confirm-500.jsonl`, `symmetry/confirm-500.jsonl` | `default`, `symmetry-completion`; `grip-force-35`, `symmetry-completion-grip-force-35` |
 | No labels, seeds 400 to 439 with imperfections, against labels for the robot and the table: 82 against 81, 2 and 1 | `segmentation-plane/heldout-400-geometric-segmentation-plane-robust-realistic.jsonl`, `no-labels/heldout-400.jsonl` | `geometric-segmentation-plane-robust-realistic`, `no-labels-realistic` |
 | The same against labels everywhere: 82 against 82, 2 and 2 | `segmentation-plane/heldout-400-self-calibrated-robust-realistic.jsonl`, `no-labels/heldout-400.jsonl` | `self-calibrated-robust-realistic`, `no-labels-realistic` |
 | No labels against the default with imperfections: 82 against 77, 9 and 4; with the 35 N grip, 83, 10 and 4 | `segmentation-plane/heldout-400-default-realistic.jsonl`, `no-labels/heldout-400.jsonl` | `default-realistic`, `no-labels-realistic`; `default-realistic`, `no-labels-grip-force-35-realistic` |
@@ -706,8 +772,18 @@ The gains, losses and McNemar p-values between two variants run on the same seed
 | A held grip force of 35 N per finger, seeds 200 to 239: 82 against 77, 5 and 0 | `heldout-selfcal/heldout-200.jsonl`, `mustard/dev-200.jsonl` | `default`, `grip-force-35` |
 | The same on seeds 500 to 539, not run before: 81 against 77, 4 and 0 | `mustard/confirm-500.jsonl` | the same |
 | Joint-state robot filter at 5 cm: 66 against 66 and 64 against 64, nothing gained or lost | `joint-filter/baselines-300.jsonl`, `joint-filter/margin50-300.jsonl` (the 4 cm runs are in `margin40-and-baselines-300.jsonl`) | `default`, `joint-state-filter`; `default-realistic`, `joint-state-filter-realistic` |
+| Fingers in unknown space inside the decided stack, development seeds 200 to 239: 96 against 89, 8 and 1 | `decided/dev-200.jsonl` | `decided-realistic`, `decided-fingers-in-unknown-realistic` |
+| The decided stack against the default on those seeds: 96 against 78, 21 and 3 | `realism/realistic.jsonl`, `decided/dev-200.jsonl` | `default-realistic`, `decided-fingers-in-unknown-realistic` |
+| The decided stack held out, seeds 600 to 679 with imperfections: 168 against 137, 38 and 7 | `decided/heldout-600-realistic.jsonl` | `default-realistic`, `decided-realistic` |
+| The same in a perfect cell: 162 against 136, 33 and 7 | `decided/heldout-600-perfect.jsonl` | `default`, `decided` |
+| Each stack with and without the imperfections: 168 against 162, 13 and 7; 137 against 136, 11 and 10 | both files above | `decided`, `decided-realistic`; `default`, `default-realistic` |
+| Regrasping inside the decided stack: 96 against 96, nothing gained or lost | `decided/dev-200.jsonl`, `decided-regrasp/dev-200.jsonl` | `decided-fingers-in-unknown-realistic`, `decided-regrasp-realistic` |
+| A cell twice as bad: 74 against 53, 25 and 4; three times: 45 against 29, 23 and 7 | `robustness-curve/scale-2x-600.jsonl`, `robustness-curve/scale-3x-600.jsonl` | `default-realistic-2x`, `decided-realistic-2x`; the same with `3x` |
+| Held-out objects, seeds 700 to 739: 41 against 48, 15 and 22 | `heldout-objects/heldout-700.jsonl` | `default-realistic`, `decided-realistic` |
 
 The regrasp rerun holds the 22 trials that retried and 4 default records that repeat `eval-sixth.jsonl`, so the tool drops those 4 and reports 88 default trials without a partner; the 69 of 110 is D2's 65 plus the 4 gains. That the other 88 end as in D2's run rests on `regrasp/eval-regrasp.jsonl`, the worker's run of all 110: its 88 trials without a detected failure match D2's records in outcome, candidates, reachable grasps and collision checks, and the later changes touch only what happens after a detected failure. Pooled over both self-calibration sets, the hidden scenes alone gain 10 and lose 1 (p 0.012), while beside gains 13 and loses 7 and open gains 7 and loses 4.
+
+The decided stack's names changed meaning once: in `decided/dev-200.jsonl` and `heldout-objects/heldout-700.jsonl`, `decided-realistic` is the preset before the fingers loosening, so neither file may be pooled with a later run of that name; the tool refuses records of one trial that disagree. The robustness curve's first two rows are seeds 600 to 639 of the held-out files, counted from records filtered to those seeds, since the tool has no seed filter. The spring rerun of the held-out objects (`heldout-objects/spring-grip-700.jsonl`) holds only the 74 trials that reached closing. Its variant name, `decided-realistic-spring-grip`, is registered by `heldout-objects/spring.py`, not by the runner: it is the preset before the loosening with the hand's spring, which `decided-spring-realistic` is not, since that one has the loosening. Its 65 of 120 counts the other 46 as failures, as they were with 35 N.
 
 ## Sources
 
@@ -744,7 +820,11 @@ Franka Hand product manual R50010 1.2 | https://franka.de/hubfs/Product%20Manual
 - Section 5.1, Mechanical Data: "Grasping (continuous) force adjustable [N] 30-70", "Travel Range [mm] 80", "Travel Speed (per finger) [mm/s] 50"
 
 YCB object set, Calli et al., IJRR 2017 | https://www.eng.yale.edu/grablab/pubs/Calli_IJRR2017.pdf
-- Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams)
+- Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams); its Rubik's cube row reads 252, and its tennis ball 3.6
+
+YCB benchmarking paper, Calli et al., IEEE Robotics & Automation Magazine 22(3), 2015 | https://www.eng.yale.edu/grablab/pubs/Calli_RAM2015.pdf
+- Table 2, "Object set items and properties", masses in grams: "Cracker box 411", "Mustard bottle 603", "Gelatin box 97", "Banana 66", "Foam brick 28", "Large marker 15.8", "Rubik's Cube 94"
+- Its arXiv preprint (https://arxiv.org/abs/1502.03143), Table II, gives some objects other masses (the mustard bottle 431 g, the large marker 16 g) and has no Rubik's cube
 
 Menagerie Panda finger actuator | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/panda.xml
 - `<fixed name="split">` with `finger_joint1` and `finger_joint2`, each at `coef="0.5"`

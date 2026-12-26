@@ -344,7 +344,9 @@ def propose_plan(
     with _timed(timings, "grasps"):
         grasp_config = grasp_config_for(robot, config)
         # In the order to try them: best first, or a baseline's own order.
-        grasps = propose_grasps(perception.target_points, grasp_config, perception.camera_positions, rng)
+        grasps = propose_grasps(
+            perception.target_points, grasp_config, perception.camera_positions, rng, perception.frames
+        )
         candidates = len(grasps)
         grasps = skip_near_failed(grasps, failed, config.regrasp)
         # Only the first few are planned, so the filter stops there instead of
@@ -472,7 +474,7 @@ def _capture_view(
     noise_rng: np.random.Generator,
 ) -> list[SensorFrame]:
     """One camera's frames, all with the same calibration error from `rng`."""
-    error = draw_extrinsic_error(rng, view_config)
+    error = draw_extrinsic_error(rng, view_config, scene.config.imperfections.extrinsic_error_scale)
     # The arm holds still while the frames are taken, and it holds no object: a trial
     # senses before its first grasp, and again only after opening on a failed one.
     robot_filter = None

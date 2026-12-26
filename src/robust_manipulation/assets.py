@@ -25,8 +25,22 @@ YCB_OBJECTS = (
     "025_mug",
     "061_foam_brick",
 )
+# Targets for measuring the stack on objects it was not developed on. Kept apart from
+# YCB_OBJECTS, which scenes draw their distractors from, so that development scenes do not
+# change. A Panda's 8 cm stroke can close on each of them from above.
+HELD_OUT_YCB_OBJECTS = (
+    "009_gelatin_box",
+    "011_banana",
+    "013_apple",
+    "014_lemon",
+    "017_orange",
+    "040_large_marker",
+    "056_tennis_ball",
+    "077_rubiks_cube",
+)
 # MuJoCo collides a mesh as its convex hull, so these get CoACD convex parts (D4).
-CONCAVE_OBJECTS = ("025_mug",)
+# The banana's hull would fill the inside of its curve, 7 cm wide where the fruit is under 4.
+CONCAVE_OBJECTS = ("011_banana", "025_mug")
 
 
 def asset_dir() -> Path:
@@ -61,4 +75,5 @@ def ycb_convex_parts(name: str) -> list[Path]:
 
 
 def assets_available() -> bool:
-    return panda_xml().exists() and all(ycb_mesh(name).exists() for name in YCB_OBJECTS)
+    names = YCB_OBJECTS + HELD_OUT_YCB_OBJECTS
+    return panda_xml().exists() and all(ycb_mesh(name).exists() for name in names)

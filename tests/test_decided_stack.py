@@ -1,13 +1,34 @@
+from dataclasses import replace
+
 from robust_manipulation.config import StackConfig, decided_stack
 from robust_manipulation.evaluation.run import VARIANTS
 
 
-def test_the_decided_stack_with_imperfections_is_the_measured_no_labels_stack():
-    # decisions.md measures the decided stack's parts as the no-labels variants.
+def test_the_decided_stack_with_imperfections_is_the_measured_stack():
+    # decisions.md measured it as the no-labels stack with the held grip force, with the
+    # fingers then allowed into unknown space on the development seeds.
     decided = VARIANTS["decided-realistic"](StackConfig())
-    measured = VARIANTS["no-labels-grip-force-35-realistic"](StackConfig())
+    measured = VARIANTS["fingers-in-unknown"](VARIANTS["no-labels-grip-force-35-realistic"](StackConfig()))
 
     assert decided == measured
+    assert VARIANTS["decided-fingers-in-unknown-realistic"](StackConfig()) == decided
+
+
+def test_regrasping_in_the_decided_stack_changes_only_the_number_of_attempts():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    regrasp = VARIANTS["decided-regrasp-realistic"](StackConfig())
+
+    assert regrasp.regrasp.max_attempts == 3
+    assert replace(regrasp, regrasp=decided.regrasp) == decided
+
+
+def test_the_grip_force_variants_change_only_the_grip_force():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    for name, force in (("decided-spring-realistic", None), ("decided-grip-force-15-realistic", 15.0)):
+        changed = VARIANTS[name](StackConfig())
+
+        assert changed.gripper.grip_force == force
+        assert replace(changed, gripper=decided.gripper) == decided
 
 
 def test_the_decided_stack_leaves_the_defaults_and_the_cell_alone():
@@ -16,14 +37,21 @@ def test_the_decided_stack_leaves_the_defaults_and_the_cell_alone():
 
     assert StackConfig() == default  # building it changed nothing shared
     assert decided.imperfections == default.imperfections
-    assert decided.map == default.map and decided.planner == default.planner
+    assert decided.planner == default.planner
     assert decided.camera.self_calibrate and decided.camera.table_from_geometry
     assert decided.segmentation.geometric and decided.gripper.grip_force == 35.0
+    assert decided.map.fingers_enter_unknown
+    assert decided.map.unknown_policy == default.map.unknown_policy == "occupied"
 
 
-def test_the_fingers_in_unknown_candidate_changes_only_that_rule():
-    decided = VARIANTS["decided-realistic"](StackConfig())
-    loosened = VARIANTS["decided-fingers-in-unknown-realistic"](StackConfig())
+def test_the_worse_cells_change_only_the_imperfections():
+    for stack in ("default-realistic", "decided-realistic"):
+        measured = VARIANTS[stack](StackConfig())
+        worse = VARIANTS[f"{stack}-2x"](StackConfig())
 
-    assert loosened.map.fingers_enter_unknown and not decided.map.fingers_enter_unknown
-    assert loosened.camera == decided.camera and loosened.gripper == decided.gripper
+        assert replace(worse, imperfections=measured.imperfections) == measured
+        assert worse.imperfections.extrinsic_error_scale == 2
+        assert worse.imperfections.table_tilt_degrees == 2 * measured.imperfections.table_tilt_degrees
+        assert worse.imperfections.encoder_offset == tuple(
+            2 * bound for bound in measured.imperfections.encoder_offset
+        )

@@ -7,7 +7,8 @@ Single-view handling: the camera sees only the near side of the object, so the
 extent along the viewing direction can be underestimated. Before measuring any
 extent, the cloud is thickened away from the camera by HIDDEN_DEPTH_PADDING.
 Widths measured along the view direction come out larger, which makes the
-generator prefer closing across extents it has seen.
+generator prefer closing across extents it has seen. With symmetry completion
+the cloud already has a far side, so it is not padded.
 
 With several cameras, the padding follows the average of their viewing
 directions. It shrinks as the views spread apart, because one camera then sees
@@ -89,9 +90,9 @@ def generate_candidates(
         return []
     if camera_positions is None:
         camera_positions = CameraConfig().position
-    cloud = _thicken_hidden_side(
-        voxel_downsample(points, config.downsample_voxel), np.atleast_2d(camera_positions)
-    )
+    cloud = voxel_downsample(points, config.downsample_voxel)
+    if not config.symmetry_completion:
+        cloud = _thicken_hidden_side(cloud, np.atleast_2d(camera_positions))
     _, top = robust_bounds(cloud[:, 2])
 
     candidates = []

@@ -164,6 +164,9 @@ class GraspConfig:
     # first), or for evaluation "unranked" (the same candidates in random order)
     # or "centroid" (the naive single grasp).
     strategy: str = "ranked"
+    # Propose and score grasps on the target's points completed by mirror symmetry
+    # (grasping/shape_completion.py). The collision map does not change.
+    symmetry_completion: bool = False
 
 
 @dataclass
@@ -217,6 +220,10 @@ class ImperfectionConfig:
     table_tilt_degrees: float = 0.0  # about a random horizontal line through its middle
     # Share of the true depth that every depth reading is long or short by.
     depth_scale_error: tuple[float, float] = (0.0, 0.0)
+    # Multiplies the true camera pose error drawn from CameraConfig's extrinsic sigmas.
+    # Those sigmas are also what the weighted self-calibration believes, so growing this
+    # instead of them gives a cell worse than the stack thinks.
+    extrinsic_error_scale: float = 1.0
 
 
 @dataclass
@@ -238,7 +245,8 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
     StackConfig()'s own defaults stay those of the first evaluations, so that every
     recorded run replays. This turns on what the evidence favored: the weighted camera
     self-calibration, the robot filter from the joint state, the table and the target
-    found from geometry instead of the simulator's labels, and a held grip force.
+    found from geometry instead of the simulator's labels, a held grip force, and D2
+    loosened so the fingers may enter unknown space.
     """
     config = config or StackConfig()
     camera = replace(
@@ -250,4 +258,7 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
     )
     segmentation = replace(config.segmentation, geometric=True, fit_table_plane=True)
     gripper = replace(config.gripper, grip_force=35.0)
-    return replace(config, camera=camera, segmentation=segmentation, gripper=gripper)
+    map_config = replace(config.map, fingers_enter_unknown=True)
+    return replace(
+        config, camera=camera, segmentation=segmentation, gripper=gripper, map=map_config
+    )
