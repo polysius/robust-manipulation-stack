@@ -162,18 +162,19 @@ def test_a_set_grip_force_presses_each_finger_that_hard(forceful_scene):
 
 
 def test_the_close_with_a_set_grip_force_reports_both_phases(forceful_scene):
-    _, closing, _ = grasp_the_can(forceful_scene, Executor(forceful_scene))
+    _, closing, lift = grasp_the_can(forceful_scene, Executor(forceful_scene))
 
     # The fingers meet the can during the gentle first phase, before the force is set.
     gentle_phase = 1.0  # _GRIPPER_RAMP and _GRIPPER_HOLD
     assert closing.duration == pytest.approx(2 * gentle_phase, abs=0.01)
     assert closing.touched_target
+    close_start = forceful_scene.data.time - lift.duration - closing.duration
     first_touch = min(c.time for c in closing.contacts)
-    assert first_touch < forceful_scene.data.time - closing.duration + gentle_phase
+    assert first_touch < close_start + gentle_phase
 
 
-def test_a_grip_force_must_be_positive():
-    for force in (0.0, -5.0):
+def test_a_grip_force_must_be_positive_and_finite():
+    for force in (0.0, -5.0, float("nan"), float("inf")):
         with pytest.raises(ValueError):
             GripperConfig(grip_force=force)
 

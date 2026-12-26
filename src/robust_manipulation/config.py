@@ -7,6 +7,7 @@ here so a trial can flip them without touching code.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
 
@@ -167,8 +168,9 @@ class GripperConfig:
     grip_force: float | None = None
 
     def __post_init__(self):
-        if self.grip_force is not None and self.grip_force <= 0:
-            raise ValueError(f"grip_force must be positive or None, not {self.grip_force}")
+        # Written so that nan fails too.
+        if self.grip_force is not None and not 0 < self.grip_force < math.inf:
+            raise ValueError(f"grip_force must be positive and finite, or None, not {self.grip_force}")
 
 
 @dataclass

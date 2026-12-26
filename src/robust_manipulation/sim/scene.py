@@ -62,8 +62,8 @@ _SETTLE_SECONDS = 0.6
 _DROP_HEIGHT = 0.0005  # objects start just above the table, so settling never starts in penetration
 # Menagerie's finger actuator squeezes a 4 cm object with about 1 N per finger, so the sugar box
 # (514 g) slips out of a friction grasp. Scaled up, each finger presses 250 N per meter of
-# opening, about 14 N on a 5.5 cm object: near the bottom of the real hand's 30 to 70 N if that
-# counts both fingers (docs/decisions.md, "Why the mustard bottle's grasps fail";
+# opening, about 14 N on a 5.5 cm object: just under the real hand's 30 to 70 N if that counts
+# both fingers (docs/decisions.md, "Why the mustard bottle's grasps fail";
 # GripperConfig.grip_force).
 _GRIP_STRENGTH_SCALE = 10.0
 _FINGER_FRICTION = (1.5, 0.02, 0.0001)
