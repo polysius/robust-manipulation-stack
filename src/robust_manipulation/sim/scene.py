@@ -53,6 +53,14 @@ YCB_MASSES = {
     "040_large_marker": 0.0158,
     "056_tennis_ball": 0.058,
     "077_rubiks_cube": 0.094,
+    "012_strawberry": 0.018,
+    "016_pear": 0.049,
+    "018_plum": 0.025,
+    "030_fork": 0.034,
+    "038_padlock": 0.304,
+    "043_phillips_screwdriver": 0.097,
+    "065-a_cups": 0.013,  # the smallest of the stacking cups
+    "070-b_colored_wood_blocks": 0.0108,  # the table's one mass for the colored wood blocks
 }
 PRIMITIVE_DENSITY = 300.0  # kg/m^3, light packaging
 
@@ -65,11 +73,13 @@ TARGET_CANDIDATES = (
     "010_potted_meat_can",
     "061_foam_brick",
 )
-# Targets may come from either set. The stack was diagnosed and tuned on the development
-# targets; the held-out ones measure it on objects it has not seen and are not for tuning.
+# Targets may come from any of these sets. The stack was diagnosed and tuned on the
+# development targets. The held-out ones have since served diagnosis and the choice of grip
+# force. The confirmation ones are still unseen and stay so until the final run.
 TARGET_SETS = {
     "development": TARGET_CANDIDATES,
     "held-out": assets.HELD_OUT_YCB_OBJECTS,
+    "confirmation": assets.CONFIRMATION_YCB_OBJECTS,
 }
 OCCLUDER_CANDIDATES = ("003_cracker_box", "021_bleach_cleanser")
 HIDDEN_CANDIDATES = ("005_tomato_soup_can", "010_potted_meat_can", "061_foam_brick")

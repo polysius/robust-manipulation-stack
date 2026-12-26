@@ -38,9 +38,32 @@ HELD_OUT_YCB_OBJECTS = (
     "056_tennis_ball",
     "077_rubiks_cube",
 )
+# Targets for one final confirmation run. The held-out set has since been used to diagnose
+# failures and to choose a grip force, so it no longer counts as unseen. Keep this one
+# untouched until that run: no diagnosis, tuning or success counts on it.
+# Chosen on size and on resting still: each is at most 7 cm across its narrow side as it rests.
+CONFIRMATION_YCB_OBJECTS = (
+    "012_strawberry",
+    "016_pear",
+    "018_plum",
+    "030_fork",
+    "038_padlock",
+    "043_phillips_screwdriver",
+    "065-a_cups",
+    "070-b_colored_wood_blocks",
+)
 # MuJoCo collides a mesh as its convex hull, so these get CoACD convex parts (D4).
 # The banana's hull would fill the inside of its curve, 7 cm wide where the fruit is under 4.
-CONCAVE_OBJECTS = ("011_banana", "025_mug")
+# The same goes for the space under the fork's curve, beside the screwdriver's shaft, inside
+# the padlock's shackle and inside the cup.
+CONCAVE_OBJECTS = (
+    "011_banana",
+    "025_mug",
+    "030_fork",
+    "038_padlock",
+    "043_phillips_screwdriver",
+    "065-a_cups",
+)
 
 
 def asset_dir() -> Path:
@@ -75,5 +98,5 @@ def ycb_convex_parts(name: str) -> list[Path]:
 
 
 def assets_available() -> bool:
-    names = YCB_OBJECTS + HELD_OUT_YCB_OBJECTS
+    names = YCB_OBJECTS + HELD_OUT_YCB_OBJECTS + CONFIRMATION_YCB_OBJECTS
     return panda_xml().exists() and all(ycb_mesh(name).exists() for name in names)
