@@ -164,6 +164,9 @@ class GraspConfig:
     # first), or for evaluation "unranked" (the same candidates in random order)
     # or "centroid" (the naive single grasp).
     strategy: str = "ranked"
+    # Propose and score grasps on the target's points completed by mirror symmetry
+    # (grasping/shape_completion.py). The collision map does not change.
+    symmetry_completion: bool = False
 
 
 @dataclass
