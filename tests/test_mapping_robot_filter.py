@@ -6,7 +6,12 @@ import trimesh
 
 from robust_manipulation.config import ImperfectionConfig, StackConfig
 from robust_manipulation.mapping.robot_filter import joint_state_robot_filter
-from robust_manipulation.mapping.self_calibration import robot_surface, within_hulls
+from robust_manipulation.mapping.self_calibration import (
+    TABLE_BODY_ID,
+    robot_points,
+    robot_surface,
+    within_hulls,
+)
 from robust_manipulation.sim.camera import DepthCamera, back_project
 from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
 
@@ -87,3 +92,38 @@ def test_a_point_the_filter_removes_still_clears_the_ray_up_to_it():
     removed = seen[lowest_points(seen)]
     assert len(removed) and not lowest_points(frame.points).any()
     np.testing.assert_array_equal(frame.free_ray_endpoints[: len(removed)], removed)
+
+
+@pytest.mark.sim
+def test_with_the_segmentation_filter_the_robot_pixels_are_the_labelled_ones():
+    scene = _scene()
+
+    with DepthCamera(scene) as camera:
+        frame = camera.capture(np.random.default_rng(1))
+
+    labelled = (frame.depth > 0) & np.isin(frame.body_ids, list(scene.robot_body_ids))
+    assert labelled.any()
+    np.testing.assert_array_equal(frame.robot_mask, labelled)
+    np.testing.assert_array_equal(
+        robot_points([frame]),
+        back_project(frame.depth, frame.intrinsics, frame.camera_position, frame.camera_rotation, labelled),
+    )
+
+
+@pytest.mark.sim
+def test_with_a_joint_state_filter_the_robot_points_are_the_ones_it_removed():
+    scene = _scene()
+    # The table starts 15 cm in front of the base, so this margin takes some of it.
+    on_robot = joint_state_robot_filter(scene, margin=0.2)
+
+    with DepthCamera(scene) as camera:
+        frame = camera.capture(np.random.default_rng(1), robot_filter=on_robot)
+
+    seen = back_project(
+        frame.depth, frame.intrinsics, frame.camera_position, frame.camera_rotation, frame.depth > 0
+    )
+    np.testing.assert_array_equal(robot_points([frame]), seen[on_robot(seen)])
+    # The margin reaches past the robot: the table around the base counts as robot too.
+    labels = frame.body_ids[frame.robot_mask]
+    assert np.isin(labels, list(scene.robot_body_ids)).any()
+    assert (labels == TABLE_BODY_ID).any()

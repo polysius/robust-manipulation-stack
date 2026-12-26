@@ -2,7 +2,11 @@ import numpy as np
 from test_grasping_clouds import box_cloud
 
 from robust_manipulation.data import CameraIntrinsics, SensorFrame
-from robust_manipulation.grasping.segmentation import segment_target, target_points_from_labels
+from robust_manipulation.grasping.segmentation import (
+    segment_target,
+    segment_target_mask,
+    target_points_from_labels,
+)
 
 
 def _scene():
@@ -30,11 +34,23 @@ def test_empty_table_gives_no_points():
     assert segment_target(table).shape == (0, 3)
 
 
+def test_the_mask_picks_the_same_points_and_spans_the_whole_cloud():
+    table, big, small = _scene()
+    points = np.vstack([table, big, small])
+    hint = np.array([0.5, -0.15, 0.03])
+
+    mask = segment_target_mask(points, hint=hint)
+
+    assert mask.shape == (len(points),) and not mask[: len(table)].any()
+    np.testing.assert_array_equal(points[mask], segment_target(points, hint=hint))
+
+
 def test_label_segmenter_selects_the_body():
     points = np.arange(12.0).reshape(4, 3)
     frame = SensorFrame(
         depth=np.zeros((2, 2), np.float32),
         body_ids=np.zeros((2, 2), np.int32),
+        robot_mask=np.zeros((2, 2), bool),
         intrinsics=CameraIntrinsics(2, 2, 1.0, 1.0, 1.0, 1.0),
         camera_position=np.zeros(3),
         camera_rotation=np.eye(3),

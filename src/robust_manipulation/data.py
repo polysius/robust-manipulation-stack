@@ -46,7 +46,8 @@ class SensorFrame:
 
     `points` holds only pixels with a valid depth return that the robot filter
     did not take for the robot's. Filtering from the joint state can leave robot
-    points in and take others out. `point_body_ids` comes from the simulator's
+    points in and take others out. `robot_mask` marks the pixels it took for the
+    robot's, so that later steps see the robot as the filter did. `point_body_ids` comes from the simulator's
     segmentation image and stands in for perfect perception; code that should
     work on a real robot must not depend on it (use it for ground truth and for
     the sim-only segmenter).
@@ -57,6 +58,11 @@ class SensorFrame:
     intrinsics: CameraIntrinsics
     camera_position: np.ndarray  # (3,) sensor origin in the world frame
     camera_rotation: np.ndarray  # (3, 3) world-from-camera, camera looks along its -z (OpenGL)
+    # (H, W) bool: pixels with a return that the robot filter took for the robot.
+    # With the segmentation filter, the robot's own pixels; with the joint-state filter,
+    # every pixel within its margin of the posed robot, whatever it shows.
+    # Self-calibration fits the robot model to them.
+    robot_mask: np.ndarray
     points: np.ndarray  # (N, 3) world-frame points, robot removed
     point_body_ids: np.ndarray  # (N,) int32 body id of each point
     arm_qpos: np.ndarray  # (7,) arm joint state when the image was taken
