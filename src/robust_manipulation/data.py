@@ -58,8 +58,10 @@ class SensorFrame:
     intrinsics: CameraIntrinsics
     camera_position: np.ndarray  # (3,) sensor origin in the world frame
     camera_rotation: np.ndarray  # (3, 3) world-from-camera, camera looks along its -z (OpenGL)
-    # (H, W) bool: pixels with a return that the robot filter removed as the robot,
-    # not as a held or excluded object. Self-calibration fits the robot model to them.
+    # (H, W) bool: pixels with a return that the robot filter took for the robot.
+    # With the segmentation filter, the robot's own pixels; with the joint-state filter,
+    # every pixel within its margin of the posed robot, whatever it shows.
+    # Self-calibration fits the robot model to them.
     robot_mask: np.ndarray
     points: np.ndarray  # (N, 3) world-frame points, robot removed
     point_body_ids: np.ndarray  # (N,) int32 body id of each point

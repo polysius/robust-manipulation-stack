@@ -133,7 +133,8 @@ VARIANTS |= {
     ),
 }
 
-# The two together, so that no step reads the segmentation image to find the robot:
+# The joint-state filter and the weighted fit together, so that no step reads the
+# segmentation image to find the robot:
 # the fit is to the pixels the joint-state filter removed at the believed pose.
 _filtered_calibration = _with_camera(
     self_calibrate=True, self_calibration_prior=True, joint_state_filter=True
