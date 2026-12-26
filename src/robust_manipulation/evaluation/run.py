@@ -204,15 +204,15 @@ VARIANTS |= {
 }
 
 # The decided stack (config.decided_stack), in a perfect cell and in one with the
-# imperfections, and with D2 loosened so the fingers may enter unknown space.
+# imperfections. Its fingers-in-unknown loosening was chosen on seeds 200 to 239, where
+# these names held the stack before the loosening (now no-labels-grip-force-35-realistic)
+# and the stack with it (now decided-realistic, kept under its old name too).
 _realistic = _with_imperfections(REALISTIC, self_calibrate=True)
 VARIANTS |= {
     "decided": decided_stack,
     "decided-realistic": lambda config: decided_stack(_realistic(config)),
-    "decided-fingers-in-unknown": lambda config: VARIANTS["fingers-in-unknown"](decided_stack(config)),
-    "decided-fingers-in-unknown-realistic": lambda config: VARIANTS["fingers-in-unknown"](
-        decided_stack(_realistic(config))
-    ),
+    "decided-fingers-in-unknown": decided_stack,
+    "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
 }
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
