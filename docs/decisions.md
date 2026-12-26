@@ -698,7 +698,7 @@ The preset stays ahead by 13 to 21 scenes at every size, and its failures change
 
 ## Objects the stack was not developed on
 
-Every target so far came from five objects, and the mustard bottle's failures shaped the grip force. Eight more YCB objects now form a second target set (`--object-set held-out`, commit 3898f92): the gelatin box, banana, apple, lemon, orange, large marker, tennis ball and Rubik's cube, with masses from Calli et al. 2015, Table II, except the large marker's 15.8 g from the 2017 table (2015 gives 16 g) and the Rubik's cube's 94 g, which neither table that could be reached confirms (Sources). Each fits the 80 mm stroke from above as it rests; the pudding box and the tuna can do not and were left out. The banana gets convex parts, since its hull would fill the inside of its curve. Distractors, occluders and hidden objects stay the development ones, and development scenes are unchanged.
+Every target so far came from five objects, and the mustard bottle's failures shaped the grip force. Eight more YCB objects now form a second target set (`--object-set held-out`, commit 3898f92): the gelatin box, banana, apple, lemon, orange, large marker, tennis ball and Rubik's cube, with masses from Calli et al. 2015 in IEEE Robotics & Automation Magazine, Table 2, the source of every mass the scenes use (Sources). Each fits the 80 mm stroke from above as it rests; the pudding box and the tuna can do not and were left out. The banana gets convex parts, since its hull would fill the inside of its curve. Distractors, occluders and hidden objects stay the development ones, and development scenes are unchanged.
 
 On seeds 700 to 739 with realistic imperfections (`results/heldout-objects/heldout-700.jsonl`), both stacks do far worse than on the development objects: the default succeeds in 48 of 120, and the preset before the fingers loosening in 41 (15 gained, 22 lost, p 0.32), with no collision. Per target, successes for the default, the preset and the preset with the hand's spring:
 
@@ -822,8 +822,9 @@ Franka Hand product manual R50010 1.2 | https://franka.de/hubfs/Product%20Manual
 YCB object set, Calli et al., IJRR 2017 | https://www.eng.yale.edu/grablab/pubs/Calli_IJRR2017.pdf
 - Table 1, "The objects scanned in the Yale-CMU-Berkeley object and model set": object 6, "Mustard bottle", mass 603 (grams); its Rubik's cube row reads 252, and its tennis ball 3.6
 
-YCB benchmarking paper, Calli et al. 2015 | https://arxiv.org/abs/1502.03143
-- Table II, "Object Set Items and Properties": "Gelatin Box 97g", "Banana 66g", "Apple 68g", "Lemon 29g", "Orange 47g", "Tennis Ball 58g", "L Erasable Marker 16g"; it has no Rubik's cube
+YCB benchmarking paper, Calli et al., IEEE Robotics & Automation Magazine 22(3), 2015 | https://www.eng.yale.edu/grablab/pubs/Calli_RAM2015.pdf
+- Table 2, "Object set items and properties", masses in grams: "Cracker box 411", "Mustard bottle 603", "Gelatin box 97", "Banana 66", "Foam brick 28", "Large marker 15.8", "Rubik's Cube 94"
+- Its arXiv preprint (https://arxiv.org/abs/1502.03143), Table II, gives some objects other masses (the mustard bottle 431 g, the large marker 16 g) and has no Rubik's cube
 
 Menagerie Panda finger actuator | https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/main/franka_emika_panda/panda.xml
 - `<fixed name="split">` with `finger_joint1` and `finger_joint2`, each at `coef="0.5"`

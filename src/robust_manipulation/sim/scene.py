@@ -33,10 +33,9 @@ TCP_SITE_NAME = "tcp"
 TCP_OFFSET = (0.0, 0.0, 0.1034)  # in the hand frame: midway between the fingertip pads
 GRASP_WELD_NAME = "grasp_weld"
 
-# Published YCB object masses in kg: Calli et al. 2015 (arXiv 1502.03143), Table II, and its
-# 2017 IJRR Table 1, which agree where both list an object. The large marker's 15.8 g is the
-# 2017 value (2015: 16 g). The Rubik's cube is not in the 2015 table, and the 2017 table's 252 g
-# (with 3.6 g for the tennis ball) looks misprinted; its 94 g is unconfirmed.
+# Published YCB object masses in kg, all from Calli et al. 2015, IEEE Robotics & Automation
+# Magazine 22(3), Table 2. Its arXiv preprint (1502.03143) and the 2017 IJRR Table 1 differ for
+# some objects, and the preprint has no Rubik's cube.
 YCB_MASSES = {
     "003_cracker_box": 0.411,
     "004_sugar_box": 0.514,
