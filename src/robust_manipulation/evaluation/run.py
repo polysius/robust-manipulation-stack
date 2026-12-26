@@ -146,6 +146,28 @@ VARIANTS |= {
     ),
 }
 
+
+# Geometric segmentation with the table's plane fitted to the cloud, and with the
+# camera self-calibrated first.
+def _plane_segmentation(config):
+    config = _geometric_segmentation(config)
+    return replace(config, segmentation=replace(config.segmentation, fit_table_plane=True))
+
+
+VARIANTS |= {
+    "geometric-segmentation-plane": _plane_segmentation,
+    "geometric-segmentation-plane-realistic": lambda config: _plane_segmentation(
+        VARIANTS["default-realistic"](config)
+    ),
+    "geometric-segmentation-self-calibrated": lambda config: VARIANTS["self-calibrated"](
+        _geometric_segmentation(config)
+    ),
+    # The closest to a real cell: its imperfections, weighted self-calibration and no labels.
+    "geometric-segmentation-plane-robust-realistic": lambda config: _plane_segmentation(
+        VARIANTS["self-calibrated-robust-realistic"](config)
+    ),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
