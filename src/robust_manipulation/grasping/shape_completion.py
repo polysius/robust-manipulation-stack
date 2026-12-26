@@ -10,6 +10,10 @@ would have been seen, so it contradicts the observation. The plane with the
 fewest contradictions wins, and among equals the one whose completed object is
 the smallest.
 
+One rule is added to the paper's: the mirrored half has to meet the seen one.
+The depth images cannot contradict a copy that stands apart behind a neighbor,
+where nothing was seen, but two halves of one object are not apart.
+
 Only what the stack senses is used: its depth frames and the camera poses it
 believes. The completed cloud serves to propose and score grasps, never the
 collision map, where unknown space stays occupied (D2).
@@ -20,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull, cKDTree
 
 from robust_manipulation.data import SensorFrame
 
@@ -40,6 +44,9 @@ CLEARLY_BEHIND = 0.01
 # Planes whose share of contradicted points is this close to the best count as
 # equally good, so that a few noisy pixels do not choose a larger object.
 TIE_SHARE = 0.005
+# The halves meet when some mirrored point is this close to a seen one: two
+# voxels of the downsampled cloud.
+HALVES_MEET_WITHIN = 0.01
 
 
 @dataclass(frozen=True)
@@ -78,8 +85,16 @@ def complete_by_symmetry(
 def best_symmetry_plane(
     seen: np.ndarray, frames: list[SensorFrame], camera_position: np.ndarray
 ) -> SymmetryPlane:
-    """The plane with the fewest contradictions, then the smallest completed object."""
-    planes = candidate_planes(seen, camera_position)
+    """The plane with the fewest contradictions, then the smallest completed object.
+
+    Only planes whose mirrored half meets the seen one take part. The planes
+    through the centroid always do.
+    """
+    tree = cKDTree(seen)
+    planes = [
+        plane for plane in candidate_planes(seen, camera_position)
+        if halves_meet(tree, plane.mirror(seen))
+    ]
     shares = np.array(
         [contradiction_share(plane.mirror(seen), frames) for plane in planes]
     )
@@ -98,6 +113,12 @@ def candidate_planes(seen: np.ndarray, camera_position: np.ndarray) -> list[Symm
         normal = np.array([np.cos(view_yaw + angle), np.sin(view_yaw + angle), 0.0])
         planes += [SymmetryPlane(normal, float(centroid @ normal + o)) for o in PLANE_OFFSETS]
     return planes
+
+
+def halves_meet(seen_tree: cKDTree, mirrored: np.ndarray) -> bool:
+    """Whether the mirrored points reach the seen ones anywhere."""
+    distances, _ = seen_tree.query(mirrored, distance_upper_bound=HALVES_MEET_WITHIN)
+    return bool(np.isfinite(distances).any())
 
 
 def contradiction_share(points: np.ndarray, frames: list[SensorFrame]) -> float:

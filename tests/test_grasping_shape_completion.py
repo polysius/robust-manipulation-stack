@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 from test_grasping_clouds import CAMERA
 
 from robust_manipulation.config import GraspConfig, StackConfig
@@ -14,6 +15,7 @@ from robust_manipulation.grasping.shape_completion import (
     best_symmetry_plane,
     complete_by_symmetry,
     contradiction_share,
+    halves_meet,
 )
 
 VOXEL = GraspConfig().downsample_voxel
@@ -131,6 +133,15 @@ def test_a_plane_that_puts_points_where_the_camera_saw_past_them_loses():
 
     best = best_symmetry_plane(points[::20], [frame], CAMERA)
     assert best.offset == pytest.approx(middle.offset, abs=0.015)
+
+
+def test_a_copy_that_stands_apart_from_the_seen_points_does_not_meet_them():
+    _, points = render_box((0.55, 0.0), (0.06, 0.09, 0.10))
+    tree = cKDTree(points)
+    away = np.array([-1.0, 0.0, 0.0])
+
+    assert halves_meet(tree, SymmetryPlane(away, -0.55).mirror(points))  # the box's middle
+    assert not halves_meet(tree, SymmetryPlane(away, -0.45).mirror(points))  # 10 cm behind it
 
 
 def test_mirroring_keeps_heights_and_is_its_own_inverse():
