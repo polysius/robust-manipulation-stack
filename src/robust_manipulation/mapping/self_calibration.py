@@ -123,7 +123,7 @@ def table_points(
         points = np.vstack([f.points for f in frames])
         return points[table_mask_from_geometry(points, workspace)]
     points = np.vstack([f.points[f.point_body_ids == TABLE_BODY_ID] for f in frames])
-    return points[_over_table(points, workspace)]
+    return points[over_table_footprint(points, workspace)]
 
 
 def table_mask_from_geometry(points: np.ndarray, workspace: WorkspaceConfig) -> np.ndarray:
@@ -140,12 +140,12 @@ def table_mask_from_geometry(points: np.ndarray, workspace: WorkspaceConfig) -> 
     near table height that showed more points than the table would be taken for
     it. With no plane in view the believed level one is used.
     """
-    over_table = _over_table(points, workspace)
+    over_table = over_table_footprint(points, workspace)
     table = fit_table_plane(points[over_table], workspace.table_top, TABLE_CLEARANCE)
     return over_table & (np.abs(table.height_above(points)) <= TABLE_CLEARANCE)
 
 
-def _over_table(points: np.ndarray, workspace: WorkspaceConfig) -> np.ndarray:
+def over_table_footprint(points: np.ndarray, workspace: WorkspaceConfig) -> np.ndarray:
     """Mask (N,) of the points within the table's footprint, at any height."""
     center = np.array(workspace.table_center[:2])
     half_size = np.array(workspace.table_half_size[:2])

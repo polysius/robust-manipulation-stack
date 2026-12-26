@@ -223,6 +223,15 @@ VARIANTS |= {
 }
 
 
+# The decided stack with the fingers checked against the table's plane, so that grasps
+# low enough for thin objects pass.
+VARIANTS |= {
+    "decided-low-grasps-realistic": lambda config: _with_map(fingers_to_table_plane=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
 def _with_grip_force(force: float | None):
     """A held force per finger in newtons, or None for the hand's own spring."""
     return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
