@@ -94,6 +94,10 @@ class SegmentationConfig:
     # detector's box. The hint is the target's true center of mass moved this many
     # meters in a random horizontal direction. 2 cm is a judgment call.
     hint_offset: float = 0.02
+    # For geometric: fit the table's plane to each camera's points, instead of
+    # dropping what lies near the believed height. The camera's calibration error
+    # moves the table it sees by more than the clearance, as a real one's does.
+    fit_table_plane: bool = False
 
 
 @dataclass

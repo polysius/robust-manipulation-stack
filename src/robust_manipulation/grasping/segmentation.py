@@ -10,6 +10,7 @@ from scipy.spatial import cKDTree
 from robust_manipulation.data import SensorFrame
 
 from .cloud import voxel_downsample
+from .table_plane import Plane, fit_table_plane
 
 # Points this close to the table are treated as table: a few times the depth noise.
 TABLE_CLEARANCE = 0.005
@@ -27,7 +28,10 @@ def target_points_from_labels(frame: SensorFrame, target_body_id: int) -> np.nda
 
 
 def segment_target(
-    points: np.ndarray, table_height: float = 0.0, hint: np.ndarray | None = None
+    points: np.ndarray,
+    table_height: float = 0.0,
+    hint: np.ndarray | None = None,
+    fit_plane: bool = False,
 ) -> np.ndarray:
     """The target's points (N, 3), found from geometry alone.
 
@@ -35,17 +39,28 @@ def segment_target(
     cluster nearest `hint`, or the largest one without a hint. Returns an empty
     array when nothing stands on the table. Walls or other fixtures in the cloud
     form clusters too, so pass a hint when the scene has them.
+
+    The table is level at `table_height`. With `fit_plane`, that height only says
+    where to look, and the table is the plane found in the cloud (fit_table_plane).
     """
     points = np.asarray(points, dtype=float).reshape(-1, 3)
-    return points[segment_target_mask(points, table_height, hint)]
+    return points[segment_target_mask(points, table_height, hint, fit_plane)]
 
 
 def segment_target_mask(
-    points: np.ndarray, table_height: float = 0.0, hint: np.ndarray | None = None
+    points: np.ndarray,
+    table_height: float = 0.0,
+    hint: np.ndarray | None = None,
+    fit_plane: bool = False,
 ) -> np.ndarray:
     """segment_target as a mask (N,) over `points`, for callers with data per point."""
     mask = np.zeros(len(points), dtype=bool)
-    above_table = points[:, 2] > table_height + TABLE_CLEARANCE
+    table = (
+        fit_table_plane(points, table_height, TABLE_CLEARANCE)
+        if fit_plane
+        else Plane.level(table_height)
+    )
+    above_table = table.height_above(points) > TABLE_CLEARANCE
     if above_table.any():
         mask[above_table] = _in_chosen_cluster(points[above_table], hint)
     return mask

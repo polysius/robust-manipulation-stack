@@ -11,6 +11,7 @@ from robust_manipulation.mapping import CameraFrustum, FrustumUnion, OccupancyMa
 from robust_manipulation.pipeline import DROP_OFF, Perception, build_grids, run_trial, sense
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.robot_model import PandaModel
+from robust_manipulation.sim.imperfections import imperfection_stream
 from robust_manipulation.sim.scene import ObjectPlacement, SceneSpec, build_scene
 from robust_manipulation.sim.target_hint import target_hint
 
@@ -140,6 +141,24 @@ def test_geometric_segmentation_finds_a_lone_brick_and_scores_itself(monkeypatch
     score = geometric.segment_score
     assert score.precision > 0.9 and score.recall > 0.7 and not score.merged
     assert len(geometric.target_points) > 0
+
+
+@pytest.mark.sim
+def test_the_fitted_plane_keeps_a_table_that_is_higher_than_believed_out_of_the_segment():
+    spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
+
+    def sensed(variant):
+        config = VARIANTS[variant](StackConfig())
+        # Far more than the clearance, so the believed height cannot remove the table.
+        config = replace(config, imperfections=replace(config.imperfections, table_height_error=(0.02, 0.02)))
+        rng = np.random.default_rng(2)
+        scene = build_scene(spec, config, imperfection_stream(rng))
+        assert scene.imperfections.table_height > 0  # this seed raises the table
+        return sense(scene, config, rng).segment_score
+
+    assert sensed("geometric-segmentation").precision < 0.5
+    fitted = sensed("geometric-segmentation-plane")
+    assert fitted.precision > 0.9 and fitted.recall > 0.7
 
 
 def test_summary_counts_outcomes_and_oracle_runs():
