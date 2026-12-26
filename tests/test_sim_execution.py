@@ -2,7 +2,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from robust_manipulation.config import StackConfig
+from robust_manipulation.config import GripperConfig, StackConfig
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.scene import (
     TCP_SITE_NAME,
@@ -20,8 +20,7 @@ CAN = "005_tomato_soup_can"
 IK_SEED = np.array([0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853])
 
 
-@pytest.fixture(scope="module")
-def scene():
+def can_scene(config):
     spec = SceneSpec(
         placements=[
             ObjectPlacement(CAN, "ycb", (0.50, 0.05)),
@@ -29,7 +28,12 @@ def scene():
         ],
         target=CAN,
     )
-    return build_scene(spec, StackConfig())
+    return build_scene(spec, config)
+
+
+@pytest.fixture(scope="module")
+def scene():
+    return can_scene(StackConfig())
 
 
 @pytest.fixture(autouse=True)
@@ -127,3 +131,46 @@ def test_missed_grasp_is_not_a_success(scene):
     executor.close_gripper()
 
     assert not executor.grasp_succeeded(scene.target_body_id, min_lift=0.1)
+
+
+def finger_forces(scene):
+    """Contact force normal to the target on each finger, newtons."""
+    forces, wrench = {}, np.zeros(6)
+    for index, contact in enumerate(scene.data.contact):
+        bodies = {int(scene.model.geom_bodyid[g]) for g in contact.geom}
+        if scene.target_body_id not in bodies:
+            continue
+        (other,) = bodies - {scene.target_body_id}
+        mujoco.mj_contactForce(scene.model, scene.data, index, wrench)
+        name = scene.model.body(other).name
+        forces[name] = forces.get(name, 0.0) + wrench[0]
+    return {name: force for name, force in forces.items() if name.endswith("finger")}
+
+
+@pytest.fixture
+def forceful_scene():
+    """A scene of its own, because the grip force changes the compiled model."""
+    return can_scene(StackConfig(gripper=GripperConfig(grip_force=35.0)))
+
+
+def test_a_set_grip_force_presses_each_finger_that_hard(forceful_scene):
+    grasp_the_can(forceful_scene, Executor(forceful_scene))
+
+    forces = finger_forces(forceful_scene)
+    assert forces.keys() == {"left_finger", "right_finger"}
+    np.testing.assert_allclose(list(forces.values()), 35.0, rtol=0.1)
+
+
+def test_opening_the_gripper_releases_the_set_grip_force(forceful_scene):
+    executor = Executor(forceful_scene)
+    executor.close_gripper()
+
+    opened = executor.open_gripper()
+
+    assert opened.finger_opening == pytest.approx(0.08, abs=0.002)
+
+
+def test_closing_on_air_with_a_set_grip_force_still_reads_empty(forceful_scene):
+    closed = Executor(forceful_scene).close_gripper()
+
+    assert closed.finger_opening == pytest.approx(0.0, abs=0.002)

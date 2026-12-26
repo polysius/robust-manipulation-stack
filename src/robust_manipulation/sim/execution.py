@@ -26,6 +26,10 @@ _GOAL_TOLERANCE = 0.01  # radians
 _SETTLE_LIMIT = 1.0  # seconds to wait at the end of a path for the servos to arrive
 _GRIPPER_RAMP = 0.5  # seconds; closing gently avoids batting the object away
 _GRIPPER_HOLD = 0.5  # seconds for the grip force to build up
+# Tendon length, half the finger opening, down to which a set grip force is held in full.
+# Below it the force fades to nothing, so that fingers closing on air do not drive
+# through each other. The thinnest target is several times wider.
+_FULL_FORCE_LENGTH = 0.005
 # Radians per second for motions that stop on touch. The arm travels on a little after
 # it is told to stop: at full speed far enough to shove the object it just touched.
 _GUARDED_JOINT_SPEED = 0.2
@@ -64,6 +68,8 @@ class Executor:
         self._gripper_actuator = model.actuator("actuator8").id
         self._finger_body_ids = [model.body(n).id for n in FINGER_BODY_NAMES]
         self._weld_id = model.equality(GRASP_WELD_NAME).id
+        self._spring_stiffness = model.actuator_biasprm[self._gripper_actuator, 1]
+        self._spring_force_range = model.actuator_forcerange[self._gripper_actuator].copy()
         # A position servo lags a moving reference by kd / kp seconds; feeding the velocity
         # forward keeps the arm on the path the planner checked.
         gain = model.actuator_gainprm[self._arm_actuators, 0]
@@ -145,10 +151,16 @@ class Executor:
 
     def open_gripper(self) -> ExecutionResult:
         self.scene.data.eq_active[self._weld_id] = 0
+        self._release_grip_force()
         return self._move_gripper(GRIPPER_OPEN)
 
     def close_gripper(self) -> ExecutionResult:
         result = self._move_gripper(GRIPPER_CLOSED)
+        grip_force = self.scene.config.gripper.grip_force
+        if grip_force is not None:
+            # The fingers meet the object gently first, then press with the set force.
+            self._apply_grip_force(grip_force)
+            result = self._move_gripper(GRIPPER_CLOSED)
         if self.weld_attach and self._fingers_on(self.scene.target_body_id):
             self._attach_target()
         return result
@@ -158,6 +170,22 @@ class Executor:
         mujoco.mj_forward(self.scene.model, self.scene.data)
         lift = self.scene.data.xipos[target_body_id, 2] - self._rest_heights[target_body_id]
         return bool(lift >= min_lift) and len(self._fingers_on(target_body_id)) == 2
+
+    def _apply_grip_force(self, force: float) -> None:
+        """Press each finger inward with `force` newtons at any opening above 1 cm.
+
+        The actuator pulls on a tendon that gives each finger half its force. A
+        much stiffer spring toward closed, clipped to that whole force, stays
+        constant where the scene's spring weakens as the fingers come together.
+        """
+        model, gripper = self.scene.model, self._gripper_actuator
+        model.actuator_biasprm[gripper, 1] = -2 * force / _FULL_FORCE_LENGTH
+        model.actuator_forcerange[gripper] = (-2 * force, 2 * force)
+
+    def _release_grip_force(self) -> None:
+        model, gripper = self.scene.model, self._gripper_actuator
+        model.actuator_biasprm[gripper, 1] = self._spring_stiffness
+        model.actuator_forcerange[gripper] = self._spring_force_range
 
     def _move_gripper(self, command: float) -> ExecutionResult:
         data, dt = self.scene.data, self.scene.model.opt.timestep

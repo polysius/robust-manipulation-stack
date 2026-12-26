@@ -61,7 +61,8 @@ HIDDEN_CANDIDATES = ("005_tomato_soup_can", "010_potted_meat_can", "061_foam_bri
 _SETTLE_SECONDS = 0.6
 _DROP_HEIGHT = 0.0005  # objects start just above the table, so settling never starts in penetration
 # Menagerie's finger actuator squeezes a 4 cm object with about 1 N per finger, so the sugar box
-# (514 g) slips out of a friction grasp. Scaled up, the force stays below the real hand's 70 N.
+# (514 g) slips out of a friction grasp. Scaled up, the force is still below what the real hand
+# holds with (docs/decisions.md, "Why the mustard bottle's grasps fail"; GripperConfig.grip_force).
 _GRIP_STRENGTH_SCALE = 10.0
 _FINGER_FRICTION = (1.5, 0.02, 0.0001)
 _OBJECT_FRICTION = (1.0, 0.02, 0.0001)

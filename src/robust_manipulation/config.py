@@ -158,6 +158,16 @@ class GraspConfig:
 
 
 @dataclass
+class GripperConfig:
+    """How hard the simulated hand holds what it closed on."""
+
+    # Newtons each finger presses with once the hand has closed, whatever the width, as
+    # the Franka Hand does when it grasps. None keeps Menagerie's spring as the scene
+    # scales it, whose force grows with the width: about 12 N per finger at 5 cm.
+    grip_force: float | None = None
+
+
+@dataclass
 class RegraspConfig:
     """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
 
@@ -203,5 +213,6 @@ class StackConfig:
     map: MapConfig = field(default_factory=MapConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
+    gripper: GripperConfig = field(default_factory=GripperConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)
