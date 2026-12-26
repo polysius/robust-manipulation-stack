@@ -178,6 +178,23 @@ def _grip_force_35(config):
 
 VARIANTS |= {"grip-force-35": _grip_force_35}
 
+
+# No step of the stack reads the simulator's segmentation image: the robot's pixels come
+# from the joint-state filter, the table's and the target's points from planes fitted to
+# the cloud. Labels only score the target's segment afterwards. Still taken from the
+# simulator in place of a person or a sensor: the target hint (the target's true center of
+# mass moved 2 cm, for a click or a detector's box), finger contact forces (for the
+# arm's torque sensing), and the encoder and finger width readings.
+def _no_labels_realistic(config):
+    config = VARIANTS["joint-state-filter-self-calibrated-robust-realistic"](config)
+    return _with_camera(table_from_geometry=True)(_plane_segmentation(config))
+
+
+VARIANTS |= {
+    "no-labels-realistic": _no_labels_realistic,
+    "no-labels-grip-force-35-realistic": lambda config: _grip_force_35(_no_labels_realistic(config)),
+}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

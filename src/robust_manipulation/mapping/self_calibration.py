@@ -32,6 +32,8 @@ from scipy.spatial.transform import Rotation
 from robust_manipulation.config import CameraConfig, WorkspaceConfig
 from robust_manipulation.data import SensorFrame
 from robust_manipulation.grasping.cloud import voxel_downsample
+from robust_manipulation.grasping.segmentation import TABLE_CLEARANCE
+from robust_manipulation.grasping.table_plane import fit_table_plane
 from robust_manipulation.mapping.rigid import moved, normals_toward, point_to_plane_step
 from robust_manipulation.planning.robot_model import geom_surface
 from robust_manipulation.sim import hulls
@@ -100,7 +102,7 @@ def calibrate_frames(
     camera = scene.config.camera
     prior = CalibrationPrior.from_config(camera) if camera.self_calibration_prior else None
     rotation, translation = solve_correction(
-        table_points(frames, workspace),
+        table_points(frames, workspace, camera.table_from_geometry),
         robot_points(frames),
         robot,
         frames[0].camera_position,
@@ -109,15 +111,45 @@ def calibrate_frames(
     return [moved(frame, rotation, translation) for frame in frames]
 
 
-def table_points(frames: list[SensorFrame], workspace: WorkspaceConfig) -> np.ndarray:
+def table_points(
+    frames: list[SensorFrame], workspace: WorkspaceConfig, from_geometry: bool = False
+) -> np.ndarray:
     """The points seen on the table, by the believed pose.
 
-    The simulator's labels stand in for perception, as they do for the target.
+    With `from_geometry` they are found in the cloud, as a real cell must.
+    Otherwise the simulator's labels stand in for perception.
     """
+    if from_geometry:
+        points = np.vstack([f.points for f in frames])
+        return points[table_mask_from_geometry(points, workspace)]
     points = np.vstack([f.points[f.point_body_ids == TABLE_BODY_ID] for f in frames])
+    return points[_over_table(points, workspace)]
+
+
+def table_mask_from_geometry(points: np.ndarray, workspace: WorkspaceConfig) -> np.ndarray:
+    """Mask (N,) of the points on the table's plane, fitted near the believed height.
+
+    `points` are what the robot filter left. The calibration error that is about
+    to be corrected shifts and tilts the table they show, so the plane is searched
+    for rather than assumed (`fit_table_plane`, whose search band and tilt limit
+    cover that error). Only points over the table's footprint take part, which
+    keeps the floor and the surroundings out of the fit.
+
+    The bottom few millimeters of each object are inliers too. They are few next
+    to the table, and most face sideways, which the match rejects. A flat surface
+    near table height that showed more points than the table would be taken for
+    it. With no plane in view the believed level one is used.
+    """
+    over_table = _over_table(points, workspace)
+    table = fit_table_plane(points[over_table], workspace.table_top, TABLE_CLEARANCE)
+    return over_table & (np.abs(table.height_above(points)) <= TABLE_CLEARANCE)
+
+
+def _over_table(points: np.ndarray, workspace: WorkspaceConfig) -> np.ndarray:
+    """Mask (N,) of the points within the table's footprint, at any height."""
     center = np.array(workspace.table_center[:2])
     half_size = np.array(workspace.table_half_size[:2])
-    return points[np.all(np.abs(points[:, :2] - center) <= half_size, axis=1)]
+    return np.all(np.abs(points[:, :2] - center) <= half_size, axis=1)
 
 
 def robot_points(frames: list[SensorFrame]) -> np.ndarray:
