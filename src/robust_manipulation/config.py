@@ -161,10 +161,14 @@ class GraspConfig:
 class GripperConfig:
     """How hard the simulated hand holds what it closed on."""
 
-    # Newtons each finger presses with once the hand has closed, whatever the width, as
-    # the Franka Hand does when it grasps. None keeps Menagerie's spring as the scene
-    # scales it, whose force grows with the width: about 12 N per finger at 5 cm.
+    # Newtons each finger presses with once the hand has closed, at any opening above
+    # 1 cm, as the Franka Hand does when it grasps. None keeps Menagerie's spring as the
+    # scene scales it, whose force grows with the width: about 12 N per finger at 5 cm.
     grip_force: float | None = None
+
+    def __post_init__(self):
+        if self.grip_force is not None and self.grip_force <= 0:
+            raise ValueError(f"grip_force must be positive or None, not {self.grip_force}")
 
 
 @dataclass

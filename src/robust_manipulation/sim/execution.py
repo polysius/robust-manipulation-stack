@@ -155,12 +155,16 @@ class Executor:
         return self._move_gripper(GRIPPER_OPEN)
 
     def close_gripper(self) -> ExecutionResult:
-        result = self._move_gripper(GRIPPER_CLOSED)
+        start_time = self.scene.data.time
+        contacts: dict[tuple[int, int], Contact] = {}
+        self._drive_gripper(GRIPPER_CLOSED, contacts)
         grip_force = self.scene.config.gripper.grip_force
         if grip_force is not None:
             # The fingers meet the object gently first, then press with the set force.
+            # One result covers both phases, so a touch during the first still counts.
             self._apply_grip_force(grip_force)
-            result = self._move_gripper(GRIPPER_CLOSED)
+            self._drive_gripper(GRIPPER_CLOSED, contacts)
+        result = self._result(contacts, start_time, reached=True)
         if self.weld_attach and self._fingers_on(self.scene.target_body_id):
             self._attach_target()
         return result
@@ -188,15 +192,19 @@ class Executor:
         model.actuator_forcerange[gripper] = self._spring_force_range
 
     def _move_gripper(self, command: float) -> ExecutionResult:
-        data, dt = self.scene.data, self.scene.model.opt.timestep
-        start_time = data.time
+        start_time = self.scene.data.time
         contacts: dict[tuple[int, int], Contact] = {}
+        self._drive_gripper(command, contacts)
+        return self._result(contacts, start_time, reached=True)
+
+    def _drive_gripper(self, command: float, contacts: dict[tuple[int, int], Contact]) -> None:
+        """Ramp the gripper to `command`, hold it there, and record what it touches."""
+        data, dt = self.scene.data, self.scene.model.opt.timestep
         start = data.ctrl[self._gripper_actuator]
         ramp_steps = int(_GRIPPER_RAMP / dt)
         for i in range(1, ramp_steps + int(_GRIPPER_HOLD / dt) + 1):
             data.ctrl[self._gripper_actuator] = start + (command - start) * min(i / ramp_steps, 1.0)
             self._step(contacts)
-        return self._result(contacts, start_time, reached=True)
 
     def _step(self, contacts: dict[tuple[int, int], Contact]) -> None:
         mujoco.mj_step(self.scene.model, self.scene.data)

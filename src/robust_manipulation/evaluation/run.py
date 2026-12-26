@@ -178,18 +178,6 @@ def _grip_force_35(config):
 
 VARIANTS |= {"grip-force-35": _grip_force_35}
 
-# With realistic imperfections and no step reading the segmentation image: the robot
-# filter and self-calibration take the robot's pixels from the joint state, and the
-# target is found from geometry above the fitted table.
-VARIANTS |= {
-    "no-labels-realistic": lambda config: _plane_segmentation(
-        VARIANTS["joint-state-filter-self-calibrated-robust-realistic"](config)
-    ),
-    "no-labels-grip-force-35-realistic": lambda config: _grip_force_35(
-        VARIANTS["no-labels-realistic"](config)
-    ),
-}
-
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
