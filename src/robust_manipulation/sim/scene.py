@@ -33,7 +33,9 @@ TCP_SITE_NAME = "tcp"
 TCP_OFFSET = (0.0, 0.0, 0.1034)  # in the hand frame: midway between the fingertip pads
 GRASP_WELD_NAME = "grasp_weld"
 
-# Published YCB object masses in kg.
+# Published YCB object masses in kg: Calli et al. 2015, IEEE Robotics & Automation Magazine
+# 22(3), Table 2. Its 2017 IJRR Table 1 agrees except where it is misprinted (it gives the
+# tennis ball 3.6 g and the Rubik's cube 252 g, the values of a bolt and of a wrench).
 YCB_MASSES = {
     "003_cracker_box": 0.411,
     "004_sugar_box": 0.514,
@@ -43,6 +45,14 @@ YCB_MASSES = {
     "021_bleach_cleanser": 1.131,
     "025_mug": 0.118,
     "061_foam_brick": 0.028,
+    "009_gelatin_box": 0.097,
+    "011_banana": 0.066,
+    "013_apple": 0.068,
+    "014_lemon": 0.029,
+    "017_orange": 0.047,
+    "040_large_marker": 0.0158,
+    "056_tennis_ball": 0.058,
+    "077_rubiks_cube": 0.094,
 }
 PRIMITIVE_DENSITY = 300.0  # kg/m^3, light packaging
 
@@ -55,6 +65,12 @@ TARGET_CANDIDATES = (
     "010_potted_meat_can",
     "061_foam_brick",
 )
+# Targets may come from either set. The stack was diagnosed and tuned on the development
+# targets; the held-out ones measure it on objects it has not seen and are not for tuning.
+TARGET_SETS = {
+    "development": TARGET_CANDIDATES,
+    "held-out": assets.HELD_OUT_YCB_OBJECTS,
+}
 OCCLUDER_CANDIDATES = ("003_cracker_box", "021_bleach_cleanser")
 HIDDEN_CANDIDATES = ("005_tomato_soup_can", "010_potted_meat_can", "061_foam_brick")
 
@@ -519,7 +535,11 @@ def _beside(
 
 
 def _try_sample(
-    rng: np.random.Generator, camera: CameraConfig, hidden_obstacle: bool, target_beside_hidden: bool
+    rng: np.random.Generator,
+    camera: CameraConfig,
+    targets: tuple[str, ...],
+    hidden_obstacle: bool,
+    target_beside_hidden: bool,
 ) -> SceneSpec | None:
     placed = list(_hidden_pair(rng, camera)) if hidden_obstacle else []
     total = int(rng.integers(3, 7))
@@ -534,7 +554,7 @@ def _try_sample(
 
     # The target goes in first among the free objects, while there is room for it.
     used = {p.name for p in placed}
-    target_name = str(rng.choice([n for n in TARGET_CANDIDATES if n not in used]))
+    target_name = str(rng.choice([n for n in targets if n not in used]))
     target = ObjectPlacement(target_name, "ycb", (0.0, 0.0), float(rng.uniform(-np.pi, np.pi)))
     if target_beside_hidden:
         hidden = placed[1]
@@ -604,8 +624,10 @@ def _try_sample_narrow_reach(rng: np.random.Generator, camera: CameraConfig) -> 
     return SceneSpec(placements=[target, *walls], target=name)
 
 
-def _try_sample_post(rng: np.random.Generator, camera: CameraConfig) -> SceneSpec | None:
-    name = str(rng.choice(TARGET_CANDIDATES))
+def _try_sample_post(
+    rng: np.random.Generator, camera: CameraConfig, targets: tuple[str, ...]
+) -> SceneSpec | None:
+    name = str(rng.choice(targets))
     xy = (float(rng.uniform(*_POST_TARGET_X)), float(rng.uniform(*_POST_TARGET_Y)))
     target = ObjectPlacement(name, "ycb", xy, float(rng.uniform(-np.pi, np.pi)))
 
@@ -629,6 +651,7 @@ def sample_scene_spec(
     target_beside_hidden: bool = False,
     narrow_reach: bool = False,
     blocking_post: bool = False,
+    object_set: str = "development",
 ) -> SceneSpec:
     """A random reachable tabletop scene with a visible, graspable target.
 
@@ -640,6 +663,10 @@ def sample_scene_spec(
     `narrow_reach` makes a different scene: only the target, in a slot between two
     tall walls (D3). `blocking_post` makes another: only the target and a tall post
     that the arm has to get around (D3). Both take `hidden_obstacle=False`.
+
+    `object_set` names the set in TARGET_SETS the target is drawn from. Only the target
+    changes: hidden objects, occluders and distractors stay the development ones. A narrow
+    reach exists for the development set only, since its slot fits two particular targets.
     """
     if target_beside_hidden and not hidden_obstacle:
         raise ValueError("target_beside_hidden needs a hidden obstacle")
@@ -649,13 +676,16 @@ def sample_scene_spec(
         raise ValueError("a blocking post has no hidden obstacle")
     if blocking_post and narrow_reach:
         raise ValueError("a scene is a narrow reach or a blocking post, not both")
+    if narrow_reach and object_set != "development":
+        raise ValueError("a narrow reach uses its own targets, not an object set's")
+    targets = TARGET_SETS[object_set]
     for _ in range(_MAX_ATTEMPTS):
         if narrow_reach:
             spec = _try_sample_narrow_reach(rng, config.camera)
         elif blocking_post:
-            spec = _try_sample_post(rng, config.camera)
+            spec = _try_sample_post(rng, config.camera, targets)
         else:
-            spec = _try_sample(rng, config.camera, hidden_obstacle, target_beside_hidden)
+            spec = _try_sample(rng, config.camera, targets, hidden_obstacle, target_beside_hidden)
         if spec is not None:
             return spec
     raise RuntimeError("could not sample a scene")

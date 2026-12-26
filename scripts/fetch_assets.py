@@ -78,7 +78,7 @@ def main() -> None:
 
     print(f"asset folder: {assets.asset_dir()}")
     fetch_panda()
-    for name in assets.YCB_OBJECTS:
+    for name in assets.YCB_OBJECTS + assets.HELD_OUT_YCB_OBJECTS:
         fetch_ycb(name)
     if args.decompose:
         for name in assets.CONCAVE_OBJECTS:

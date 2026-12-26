@@ -33,7 +33,7 @@ from robust_manipulation.evaluation.segment_score import SegmentScore
 from robust_manipulation.evaluation.stats import wilson_interval
 from robust_manipulation.pipeline import run_trial
 from robust_manipulation.planning.robot_model import PandaModel
-from robust_manipulation.sim.scene import sample_scene_spec
+from robust_manipulation.sim.scene import TARGET_SETS, sample_scene_spec
 
 
 def _with_map(**changes):
@@ -222,6 +222,7 @@ class Job:
     scene_type: str
     seed: int
     run_oracle: bool
+    object_set: str = "development"  # a key of scene.TARGET_SETS
 
 
 _robot: PandaModel | None = None
@@ -238,11 +239,21 @@ def _robot_model() -> PandaModel:
 def run_job(job: Job) -> dict:
     """One trial as a JSON-ready record. Errors are recorded, not raised, so one
     bad scene does not end an overnight run."""
-    record = {"variant": job.variant, "scene_type": job.scene_type, "seed": job.seed}
+    record = {
+        "variant": job.variant,
+        "scene_type": job.scene_type,
+        "seed": job.seed,
+        "object_set": job.object_set,
+    }
     started = time.perf_counter()
     try:
         config = VARIANTS[job.variant](StackConfig())
-        spec = sample_scene_spec(np.random.default_rng(job.seed), config, **SCENE_TYPES[job.scene_type])
+        spec = sample_scene_spec(
+            np.random.default_rng(job.seed),
+            config,
+            object_set=job.object_set,
+            **SCENE_TYPES[job.scene_type],
+        )
         record["target"] = spec.target
         # A separate stream for noise and sampling, so variants share each scene exactly.
         trial_rng = np.random.default_rng([job.seed, 1])
@@ -406,6 +417,12 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--variants", nargs="+", default=["default"], choices=sorted(VARIANTS))
     parser.add_argument("--scene-types", nargs="+", default=["open", "hidden", "beside"], choices=sorted(SCENE_TYPES))
+    parser.add_argument(
+        "--object-set",
+        default="development",
+        choices=sorted(TARGET_SETS),
+        help="the objects targets are drawn from",
+    )
     parser.add_argument("--trials", type=int, default=20, help="seeds per variant and scene type")
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=1, help="parallel processes")
@@ -425,7 +442,7 @@ def main() -> None:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out_path = args.out or Path("results") / f"eval-{stamp}.jsonl"
     jobs = [
-        Job(variant, scene_type, seed, run_oracle=not args.no_oracle)
+        Job(variant, scene_type, seed, run_oracle=not args.no_oracle, object_set=args.object_set)
         for variant in args.variants
         for scene_type in args.scene_types
         for seed in range(args.first_seed, args.first_seed + args.trials)
