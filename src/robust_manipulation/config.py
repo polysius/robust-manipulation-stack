@@ -26,6 +26,11 @@ class WorkspaceConfig:
     # every path down to the objects. Bin-picking cells park the arm the same way.
     arm_start_qpos: tuple[float, ...] = (0.0, -0.3, 0.0, -0.6, 0.0, 0.9, 0.785)
 
+    @property
+    def table_top(self) -> float:
+        """The height the stack believes the table's surface is at."""
+        return self.table_center[2] + self.table_half_size[2]
+
 
 @dataclass
 class CameraConfig:
@@ -67,6 +72,9 @@ class CameraConfig:
     self_calibration_prior: bool = False
     # For that fit: how far the table and the robot model may be from the real ones.
     self_calibration_surface_sigma: float = 0.001  # meters
+    # With self_calibrate: find the table's points in the cloud (the plane near the believed
+    # height), instead of taking them from the simulator's labels.
+    table_from_geometry: bool = False
     # D2's robot filter from the joint readings and the robot model, as a real system
     # does it. Off, the simulator's segmentation image says which pixels are the robot.
     joint_state_filter: bool = False
@@ -222,3 +230,24 @@ class StackConfig:
     gripper: GripperConfig = field(default_factory=GripperConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)
+
+
+def decided_stack(config: StackConfig | None = None) -> StackConfig:
+    """The stack docs/decisions.md settles on ("The decided stack"), on top of `config`.
+
+    StackConfig()'s own defaults stay those of the first evaluations, so that every
+    recorded run replays. This turns on what the evidence favored: the weighted camera
+    self-calibration, the robot filter from the joint state, the table and the target
+    found from geometry instead of the simulator's labels, and a held grip force.
+    """
+    config = config or StackConfig()
+    camera = replace(
+        config.camera,
+        self_calibrate=True,
+        self_calibration_prior=True,
+        joint_state_filter=True,
+        table_from_geometry=True,
+    )
+    segmentation = replace(config.segmentation, geometric=True, fit_table_plane=True)
+    gripper = replace(config.gripper, grip_force=35.0)
+    return replace(config, camera=camera, segmentation=segmentation, gripper=gripper)

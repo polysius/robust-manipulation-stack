@@ -43,9 +43,12 @@ GitHub Actions runs the suite on pushes to `main` and `claude/**` branches and o
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3
+.venv/bin/python -m robust_manipulation.evaluation.run --trials 20 --workers 3 --variants decided decided-realistic
 ```
 
-The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy and its fingers-only loosening, D1's occupancy thresholds, D3's samplers, a second camera, camera self-calibration and a version of it weighted by the expected calibration error, the robot filter from the joint state (alone and with the weighted self-calibration), finding the target from geometry instead of labels (with the table's plane believed or fitted), regrasping, a held grip force of 35 N per finger in place of the hand's spring, and the grasp module's baselines, and repeats the default, both self-calibrations, the joint-state filter and geometric segmentation with realistic imperfections of the cell (encoder offsets, a robot model a little off, an offset table, depth bias); `--help` lists them. `--first-seed N` starts at seed N instead of 0, which is how the held-out runs used seeds the earlier runs did not.
+The first runs the original defaults, which every recorded result replays. The second runs the decided stack, `config.decided_stack()`: the configuration `docs/decisions.md` settles on, in a perfect cell and with realistic imperfections ("The decided stack"). Code that builds a stack for a cell should start from `decided_stack()`.
+
+The evaluation writes one JSON line per trial under `results/` and prints a summary per variant and scene type. `--variants` compares D2's unknown policy and its fingers-only loosening, D1's occupancy thresholds, D3's samplers, a second camera, camera self-calibration and a version of it weighted by the expected calibration error, the robot filter from the joint state (alone and with the weighted self-calibration), finding the target from geometry instead of labels (with the table's plane believed or fitted), a stack in which no step reads the labels, with and without the held grip force, regrasping, a held grip force of 35 N per finger in place of the hand's spring, and the grasp module's baselines, and repeats the default, both self-calibrations, the joint-state filter and geometric segmentation with realistic imperfections of the cell (encoder offsets, a robot model a little off, an offset table, depth bias); `--help` lists them. `--first-seed N` starts at seed N instead of 0, which is how the held-out runs used seeds the earlier runs did not.
 
 ```bash
 .venv/bin/python -m robust_manipulation.evaluation.sampler_study --seeds 50 --workers 2
@@ -59,7 +62,7 @@ The sampler study applies D3's decision rule: every sampler plans the same queri
 
 The comparison pairs two variants' trials by scene type and seed and reports the seeds gained and lost, the collisions and an exact McNemar p-value. It takes one or more result files, and `--json` prints the same report for scripts.
 
-Results so far are in `docs/decisions.md`, from "First evaluation" on. Its "Waiting on the owner" list near the top collects the choices the measurements leave open.
+Results so far are in `docs/decisions.md`, from "First evaluation" on. Its "Waiting on the owner" list near the top collects the choices the measurements leave open and those the agent has taken.
 
 ## Files
 

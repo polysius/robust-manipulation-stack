@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from robust_manipulation.config import StackConfig
+from robust_manipulation.config import StackConfig, decided_stack
 from robust_manipulation.evaluation.segment_score import SegmentScore
 from robust_manipulation.evaluation.stats import wilson_interval
 from robust_manipulation.pipeline import run_trial
@@ -177,6 +177,35 @@ def _grip_force_35(config):
 
 
 VARIANTS |= {"grip-force-35": _grip_force_35}
+
+
+# No step of the stack reads the simulator's segmentation image: the robot's pixels come
+# from the joint-state filter, the table's and the target's points from planes fitted to
+# the cloud. Labels only score the target's segment afterwards. Still taken from the
+# simulator in place of a person or a sensor: the target hint (the target's true center of
+# mass moved 2 cm, for a click or a detector's box), finger contact forces (for the
+# arm's torque sensing), and the encoder and finger width readings.
+def _no_labels_realistic(config):
+    config = VARIANTS["joint-state-filter-self-calibrated-robust-realistic"](config)
+    return _with_camera(table_from_geometry=True)(_plane_segmentation(config))
+
+
+VARIANTS |= {
+    "no-labels-realistic": _no_labels_realistic,
+    "no-labels-grip-force-35-realistic": lambda config: _grip_force_35(_no_labels_realistic(config)),
+}
+
+# The decided stack (config.decided_stack), in a perfect cell and in one with the
+# imperfections, and with D2 loosened so the fingers may enter unknown space.
+_realistic = _with_imperfections(REALISTIC, self_calibrate=True)
+VARIANTS |= {
+    "decided": decided_stack,
+    "decided-realistic": lambda config: decided_stack(_realistic(config)),
+    "decided-fingers-in-unknown": lambda config: VARIANTS["fingers-in-unknown"](decided_stack(config)),
+    "decided-fingers-in-unknown-realistic": lambda config: VARIANTS["fingers-in-unknown"](
+        decided_stack(_realistic(config))
+    ),
+}
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.

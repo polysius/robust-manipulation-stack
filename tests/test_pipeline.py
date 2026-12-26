@@ -244,3 +244,14 @@ def test_fingers_in_unknown_loosens_only_the_fingers_and_only_for_the_approach()
     assert not valid(off.approach)
     np.testing.assert_array_equal(on.transit.finger_blocked, off.transit.finger_blocked)
     np.testing.assert_array_equal(on.grasp.finger_blocked, off.grasp.finger_blocked)
+
+
+def test_the_no_labels_variant_finds_the_robot_the_table_and_the_target_itself():
+    config = VARIANTS["no-labels-realistic"](StackConfig())
+    held = VARIANTS["no-labels-grip-force-35-realistic"](StackConfig())
+
+    assert config.camera.joint_state_filter and config.camera.table_from_geometry
+    assert config.camera.self_calibrate and config.camera.self_calibration_prior
+    assert config.segmentation.geometric and config.segmentation.fit_table_plane
+    assert config.imperfections == VARIANTS["default-realistic"](StackConfig()).imperfections
+    assert held == replace(config, gripper=replace(config.gripper, grip_force=35.0))
