@@ -53,3 +53,14 @@ def test_without_a_table_keeps_the_believed_height():
         np.testing.assert_array_equal(plane.normal, Plane.level(0.0).normal)
         assert plane.offset == 0.0
     assert segment_target(np.zeros((0, 3)), fit_plane=True).shape == (0, 3)
+
+
+def test_a_table_tilted_past_the_limit_is_not_taken_for_the_table():
+    # Tilted just past the limit, some three-point guesses fall inside it, but the
+    # refined plane does not.
+    center = np.array([0.55, 0.0, 0.0])
+    for degrees in (5.5, 7.0):
+        tilted = Rotation.from_euler("y", degrees, degrees=True).apply(_table() - center) + center
+        plane = fit_table_plane(tilted, 0.0, 0.005)
+        np.testing.assert_array_equal(plane.normal, Plane.level(0.0).normal)
+        assert plane.offset == 0.0

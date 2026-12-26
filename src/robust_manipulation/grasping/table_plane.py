@@ -58,7 +58,15 @@ def fit_table_plane(points: np.ndarray, believed_height: float, inlier_distance:
     for _ in range(REFINEMENTS):
         inliers = near[np.abs(plane.height_above(near)) <= inlier_distance]
         plane = _least_squares_plane(inliers)
+    # A guess just inside the limit can refine to a steeper plane.
+    if not _level_enough(plane.normal):
+        return believed
     return plane
+
+
+def _level_enough(normals: np.ndarray) -> np.ndarray:
+    """Whether each upward unit normal is tilted less than MAX_TILT_DEGREES."""
+    return normals[..., 2] >= np.cos(np.radians(MAX_TILT_DEGREES))
 
 
 def _ransac_plane(points: np.ndarray, inlier_distance: float) -> Plane | None:
@@ -75,7 +83,7 @@ def _ransac_plane(points: np.ndarray, inlier_distance: float) -> Plane | None:
     usable = lengths > 0  # three points in a line, or one drawn twice, span no plane
     normals = normals[usable] / lengths[usable, None]
     normals[normals[:, 2] < 0] *= -1
-    level_enough = normals[:, 2] >= np.cos(np.radians(MAX_TILT_DEGREES))
+    level_enough = _level_enough(normals)
     normals, anchors = normals[level_enough], corners[usable, 0][level_enough]
     if len(normals) == 0:
         return None

@@ -143,6 +143,7 @@ def test_geometric_segmentation_finds_a_lone_brick_and_scores_itself(monkeypatch
     assert len(geometric.target_points) > 0
 
 
+@pytest.mark.sim
 def test_the_fitted_plane_keeps_a_table_that_is_higher_than_believed_out_of_the_segment():
     spec = SceneSpec([ObjectPlacement("061_foam_brick", "ycb", (0.55, 0.0))], target="061_foam_brick")
 

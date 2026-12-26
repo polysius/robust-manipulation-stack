@@ -162,7 +162,8 @@ VARIANTS |= {
     "geometric-segmentation-self-calibrated": lambda config: VARIANTS["self-calibrated"](
         _geometric_segmentation(config)
     ),
-    # The closest to a real cell: its imperfections, weighted self-calibration and no labels.
+    # The closest to a real cell: its imperfections, the weighted self-calibration and the
+    # target found from geometry. Self-calibration still finds the robot from labels.
     "geometric-segmentation-plane-robust-realistic": lambda config: _plane_segmentation(
         VARIANTS["self-calibrated-robust-realistic"](config)
     ),
