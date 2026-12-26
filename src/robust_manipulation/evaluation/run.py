@@ -215,6 +215,34 @@ VARIANTS |= {
     "decided-fingers-in-unknown-realistic": lambda config: decided_stack(_realistic(config)),
 }
 
+def _scaled_imperfections(imperfections: dict, factor: float) -> dict:
+    """The cell made `factor` times worse, while what the stack believes about it stays put.
+
+    Every size is multiplied, and so is the true camera pose error.
+    """
+
+    def scaled(size):
+        if isinstance(size, tuple):
+            return tuple(factor * bound for bound in size)
+        return factor * size
+
+    worse = {name: scaled(size) for name, size in imperfections.items()}
+    return worse | {"extrinsic_error_scale": factor}
+
+
+def _decided_in_cell(imperfections: dict):
+    realistic = _with_imperfections(imperfections, self_calibrate=True)
+    return lambda config: decided_stack(realistic(config))
+
+
+# The two "-realistic" stacks in a cell two and three times worse, for the robustness curve.
+for factor in (2, 3):
+    worse_cell = _scaled_imperfections(REALISTIC, factor)
+    VARIANTS |= {
+        f"default-realistic-{factor}x": _with_imperfections(worse_cell, self_calibrate=False),
+        f"decided-realistic-{factor}x": _decided_in_cell(worse_cell),
+    }
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

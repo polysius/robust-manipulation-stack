@@ -34,11 +34,17 @@ def no_extrinsic_error() -> ExtrinsicError:
     return ExtrinsicError(np.zeros(3), np.eye(3))
 
 
-def draw_extrinsic_error(rng: np.random.Generator, config: CameraConfig) -> ExtrinsicError:
-    """Draw a calibration error; call once per trial. Sigmas are per axis."""
-    translation = rng.normal(0.0, config.extrinsic_position_sigma, 3)
+def draw_extrinsic_error(
+    rng: np.random.Generator, config: CameraConfig, scale: float = 1.0
+) -> ExtrinsicError:
+    """Draw a calibration error; call once per trial. Sigmas are per axis.
+
+    `scale` multiplies the error after it is drawn (ImperfectionConfig.extrinsic_error_scale),
+    so the same seed gives the same direction of error at every size.
+    """
+    translation = scale * rng.normal(0.0, config.extrinsic_position_sigma, 3)
     sigma = np.radians(config.extrinsic_rotation_sigma_degrees)
-    rotation = Rotation.from_rotvec(rng.normal(0.0, sigma, 3)).as_matrix()
+    rotation = Rotation.from_rotvec(scale * rng.normal(0.0, sigma, 3)).as_matrix()
     return ExtrinsicError(translation, rotation)
 
 

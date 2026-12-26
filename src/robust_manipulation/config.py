@@ -220,6 +220,10 @@ class ImperfectionConfig:
     table_tilt_degrees: float = 0.0  # about a random horizontal line through its middle
     # Share of the true depth that every depth reading is long or short by.
     depth_scale_error: tuple[float, float] = (0.0, 0.0)
+    # Multiplies the true camera pose error drawn from CameraConfig's extrinsic sigmas.
+    # Those sigmas are also what the weighted self-calibration believes, so growing this
+    # instead of them gives a cell worse than the stack thinks.
+    extrinsic_error_scale: float = 1.0
 
 
 @dataclass
