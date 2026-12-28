@@ -17,6 +17,7 @@ import os
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import time
@@ -239,15 +240,10 @@ def _with_grip_force(force: float | None):
 
 # The decided stack with each grip force of the grip study, because the 35 N chosen on
 # the development targets lost light, round targets it had not seen. The study chose
-# 15 N, which the decided stack now holds. Until then every decided-* name held 35 N, so
-# the "-35" names replay those records.
+# 15 N, which the decided stack now holds.
 VARIANTS |= {
     "decided-spring-realistic": lambda config: _with_grip_force(None)(VARIANTS["decided-realistic"](config)),
     "decided-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
-        VARIANTS["decided-realistic"](config)
-    ),
-    "decided-grip-force-35": lambda config: _with_grip_force(35.0)(decided_stack(config)),
-    "decided-grip-force-35-realistic": lambda config: _with_grip_force(35.0)(
         VARIANTS["decided-realistic"](config)
     ),
 }
@@ -295,6 +291,29 @@ VARIANTS |= {
     ),
 }
 
+# Until the grip study (commit 681a4db) the decided stack held 35 N per finger, so these
+# names meant 35 N in every record taken before it. Each has a twin ending in
+# "-grip-force-35" that still does, so that those records replay.
+_DECIDED_BEFORE_THE_GRIP_STUDY = (
+    "decided",
+    "decided-realistic",
+    "decided-fingers-in-unknown",
+    "decided-fingers-in-unknown-realistic",
+    "decided-regrasp",
+    "decided-regrasp-realistic",
+    "decided-low-grasps-realistic",
+    "decided-realistic-2x",
+    "decided-realistic-3x",
+    "decided-low-grasps-realistic-2x",
+)
+
+
+def _at_35_newtons(build):
+    return lambda config: _grip_force_35(build(config))
+
+
+VARIANTS |= {f"{name}-grip-force-35": _at_35_newtons(VARIANTS[name]) for name in _DECIDED_BEFORE_THE_GRIP_STUDY}
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {
@@ -336,6 +355,7 @@ def run_job(job: Job) -> dict:
     started = time.perf_counter()
     try:
         config = VARIANTS[job.variant](StackConfig())
+        record["config_digest"] = config_digest(config)
         spec = sample_scene_spec(
             np.random.default_rng(job.seed),
             config,
@@ -540,14 +560,19 @@ def main() -> None:
         for seed in range(args.first_seed, args.first_seed + args.trials)
     ]
     if args.resume:
-        done = _recorded_trials(out_path)
-        jobs = [job for job in jobs if _trial_key(job) not in done]
+        jobs = _jobs_still_to_run(jobs, out_path)
     print(f"{len(jobs)} trials, writing {out_path}", flush=True)
     records = run_jobs(jobs, out_path, args.workers)
     if args.resume:
         records = _read_records(out_path)  # the summary covers the earlier trials too
     print()
     print(format_summary(summarize(records)))
+
+
+def config_digest(config: StackConfig) -> str:
+    """A short fingerprint of a configuration. A variant's name can change meaning
+    between commits, as the decided stack's did, and the digest tells the two apart."""
+    return hashlib.sha256(repr(config).encode()).hexdigest()[:16]
 
 
 def _trial_key(job: Job) -> tuple:
@@ -558,15 +583,37 @@ def _read_records(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line]
 
 
-def _recorded_trials(path: Path) -> set[tuple]:
-    """The trials a results file already holds. Records written before object sets
-    existed were all drawn from the development set."""
+def _recorded_trials(path: Path) -> dict[tuple, str | None]:
+    """The trials a results file already holds, each with the digest of the
+    configuration it ran (None in records written before digests were). Records
+    written before object sets existed were all drawn from the development set."""
     if not path.exists():
-        return set()
+        return {}
     return {
-        (r["variant"], r["scene_type"], r["seed"], r.get("object_set", "development"))
+        (r["variant"], r["scene_type"], r["seed"], r.get("object_set", "development")): r.get("config_digest")
         for r in _read_records(path)
     }
+
+
+def _jobs_still_to_run(jobs: list[Job], path: Path) -> list[Job]:
+    """The jobs the results file does not hold yet.
+
+    Stops instead if the file holds one of these trials under a configuration other
+    than the one its variant names now, or under an unknown one, because finishing
+    the run would then mix two stacks under one name.
+    """
+    recorded = _recorded_trials(path)
+    current = {variant: config_digest(VARIANTS[variant](StackConfig())) for variant in {job.variant for job in jobs}}
+    mismatched = [
+        key for job in jobs if (key := _trial_key(job)) in recorded and recorded[key] != current[job.variant]
+    ]
+    if mismatched:
+        raise SystemExit(
+            f"{path} holds {len(mismatched)} of these trials under another or an unrecorded "
+            f"configuration, for example {mismatched[0]}. Resume from the commit that started "
+            "the run, or write to a new file."
+        )
+    return [job for job in jobs if _trial_key(job) not in recorded]
 
 
 if __name__ == "__main__":

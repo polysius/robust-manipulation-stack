@@ -11,7 +11,7 @@ def test_the_decided_stack_with_imperfections_is_the_measured_stack():
     decided = VARIANTS["decided-realistic"](StackConfig())
     measured = VARIANTS["fingers-in-unknown"](VARIANTS["no-labels-grip-force-35-realistic"](StackConfig()))
 
-    assert VARIANTS["decided-grip-force-35-realistic"](StackConfig()) == measured
+    assert VARIANTS["decided-realistic-grip-force-35"](StackConfig()) == measured
     assert replace(decided, gripper=measured.gripper) == measured
     assert VARIANTS["decided-fingers-in-unknown-realistic"](StackConfig()) == decided
 
@@ -29,7 +29,7 @@ def test_the_grip_force_variants_change_only_the_grip_force():
     forces = (
         ("decided-spring-realistic", None),
         ("decided-grip-force-15-realistic", 15.0),
-        ("decided-grip-force-35-realistic", 35.0),
+        ("decided-realistic-grip-force-35", 35.0),
     )
     for name, force in forces:
         changed = VARIANTS[name](StackConfig())
@@ -79,3 +79,16 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
         changed = VARIANTS[name](StackConfig())
         assert changed.gripper.grip_force == force
         assert replace(changed, gripper=low.gripper) == low
+
+
+def test_every_name_the_grip_study_changed_has_a_35_newton_twin():
+    # Records taken before the grip study held 35 N under these names, and must replay.
+    for name, build in VARIANTS.items():
+        config = build(StackConfig())
+        held_the_decided_force = config.gripper.grip_force == 15.0 and "grip-force-15" not in name
+        if not name.startswith("decided") or name.endswith("-grip-force-35") or not held_the_decided_force:
+            continue
+
+        twin = VARIANTS[f"{name}-grip-force-35"](StackConfig())
+
+        assert twin == replace(config, gripper=replace(config.gripper, grip_force=35.0))

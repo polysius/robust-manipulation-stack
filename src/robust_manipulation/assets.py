@@ -40,7 +40,9 @@ HELD_OUT_YCB_OBJECTS = (
 )
 # Targets for one final confirmation run. The held-out set has since been used to diagnose
 # failures and to choose a grip force, so it no longer counts as unseen. Keep this one
-# untouched until that run: no diagnosis, tuning or success counts on it.
+# untouched until that run: no diagnosis, tuning or success counts on it. One smoke test
+# of 9 trials ran on it before then (docs/decisions.md, "Choices settled before the
+# confirmation"), on seeds the confirmation does not use.
 # Chosen on size and on resting still: each is at most 7 cm across its narrow side as it rests.
 CONFIRMATION_YCB_OBJECTS = (
     "012_strawberry",
