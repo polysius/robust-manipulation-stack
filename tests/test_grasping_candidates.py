@@ -1,9 +1,15 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from test_grasping_clouds import box_cloud, cylinder_cloud
 
 from robust_manipulation.config import GraspConfig
-from robust_manipulation.grasping.pca_grasps import generate_candidates, principal_frame
+from robust_manipulation.grasping.pca_grasps import (
+    generate_candidates,
+    principal_frame,
+    spends_width_margin,
+)
 
 CONFIG = GraspConfig()
 
@@ -100,3 +106,38 @@ def test_tall_objects_get_side_grasps_at_two_heights():
     }
 
     assert heights == {0.10, 0.13}
+
+
+# Seen from a camera on the -x side, so the padding lands on the x extent.
+CAMERA_ALONG_X = np.array([-1.0, 0.0, 0.8])
+MARGIN_SPENDING = replace(CONFIG, padding_may_use_margin=True)
+
+
+def _closing_along_x(seen_width, config):
+    cloud = box_cloud((0.5, 0.0), (seen_width, 0.11, 0.05), camera=None)
+    candidates = generate_candidates(cloud, config, CAMERA_ALONG_X)
+    return [c for c in candidates if abs(c.rotation[0, 1]) > 0.99]
+
+
+def test_padding_can_push_a_seen_width_that_fits_past_the_limit():
+    assert not _closing_along_x(0.070, CONFIG)
+
+
+def test_the_padding_may_use_the_fingers_spare_room():
+    candidates = _closing_along_x(0.070, MARGIN_SPENDING)
+
+    assert candidates
+    for candidate in candidates:
+        assert 0.075 < candidate.width <= CONFIG.max_opening
+        assert spends_width_margin(candidate, CONFIG)
+
+
+@pytest.mark.parametrize(
+    "seen_width",
+    [
+        0.073,  # padded it is wider than the open fingers
+        0.078,  # what was seen leaves less than the spare room
+    ],
+)
+def test_the_spare_room_does_not_stretch_the_stroke(seen_width):
+    assert not _closing_along_x(seen_width, MARGIN_SPENDING)

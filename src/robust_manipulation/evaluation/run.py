@@ -232,6 +232,15 @@ VARIANTS |= {
 }
 
 
+# The decided stack that still tries, as a last resort, a grasp whose padded width
+# leaves the open fingers less than their spare room.
+VARIANTS |= {
+    "decided-stroke-padding-realistic": lambda config: _with_grasp(padding_may_use_margin=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
 def _with_grip_force(force: float | None):
     """A held force per finger in newtons, or None for the hand's own spring."""
     return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))

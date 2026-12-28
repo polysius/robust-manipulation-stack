@@ -72,3 +72,11 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
         changed = VARIANTS[name](StackConfig())
         assert changed.gripper.grip_force == force
         assert replace(changed, gripper=low.gripper) == low
+
+
+def test_the_stroke_padding_variant_changes_only_its_flag():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    changed = VARIANTS["decided-stroke-padding-realistic"](StackConfig())
+
+    assert changed.grasp.padding_may_use_margin and not decided.grasp.padding_may_use_margin
+    assert replace(changed, grasp=decided.grasp) == decided
