@@ -5,7 +5,7 @@ from test_grasping_clouds import CAMERA, box_cloud
 from robust_manipulation.config import GraspConfig, StackConfig
 from robust_manipulation.evaluation.run import VARIANTS
 from robust_manipulation.grasping.cloud import voxel_downsample
-from robust_manipulation.grasping.pca_grasps import centroid_grasps
+from robust_manipulation.grasping.pca_grasps import centroid_grasps, spends_width_margin
 from robust_manipulation.grasping.proposal import propose_grasps
 
 CONFIG = GraspConfig()
@@ -73,3 +73,21 @@ def test_the_grasp_variants_change_only_the_strategy():
         config = VARIANTS[variant](StackConfig())
         assert config.grasp == GraspConfig(strategy=strategy)
         assert config.planner == StackConfig().planner and config.map == StackConfig().map
+
+
+def test_grasps_that_spend_the_spare_room_come_after_the_others_which_do_not_change():
+    # 7 cm across x, which the padding takes past the limit, and across y.
+    cloud = box_cloud((0.5, 0.0), (0.070, 0.070, 0.05), camera=None)
+    camera = np.array([-1.0, 0.0, 0.8])
+
+    def proposed(**flags):
+        rng = np.random.default_rng(3)
+        return propose_grasps(cloud, GraspConfig(**flags), camera, rng), rng.random(4)
+
+    without, draws_without = proposed()
+    with_flag, draws_with_flag = proposed(padding_may_use_margin=True)
+
+    assert without and len(with_flag) > len(without)
+    assert list(map(_pose, with_flag[: len(without)])) == list(map(_pose, without))
+    assert all(spends_width_margin(c, CONFIG) for c in with_flag[len(without) :])
+    np.testing.assert_array_equal(draws_with_flag, draws_without)

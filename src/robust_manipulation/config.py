@@ -128,6 +128,17 @@ class MapConfig:
     # so it does nothing with that switched off.
     fingers_enter_unknown: bool = False
     link_padding: float = 0.01  # D1: meters added to every collision sphere
+    # During approach, closing and lift, check the fingers against the table's plane with
+    # their true shape, instead of with their padded spheres against the table's voxels.
+    # The spheres reach 6 mm past the real fingertips, and padding and voxel size add
+    # about 2 cm more, so no grasp of a thin object lying flat passes (grasps of one sit
+    # at 1 to 2 cm, and the spheres need 3.4 cm). Everything that stands higher than one
+    # voxel above the table still blocks the spheres.
+    fingers_to_table_plane: bool = False
+    # Meters the true finger shape keeps above the table. It covers the simulated cell's
+    # table height error (up to 3 mm), tilt and encoder error (about 1 mm each). The
+    # fingertips are 9 mm below the grasp point, so it lets grasps down to 14 mm.
+    finger_table_clearance: float = 0.005
 
 
 @dataclass
@@ -167,6 +178,10 @@ class GraspConfig:
     # Propose and score grasps on the target's points completed by mirror symmetry
     # (grasping/shape_completion.py). The collision map does not change.
     symmetry_completion: bool = False
+    # A grasp whose seen width fits with the fingers' spare room, but whose width
+    # padded for the unseen side only fits without it, is offered after all others.
+    # The guess about the unseen side then spends the spare room. Off by default.
+    padding_may_use_margin: bool = False
 
 
 @dataclass
@@ -182,6 +197,22 @@ class GripperConfig:
         # Written so that nan fails too.
         if self.grip_force is not None and not 0 < self.grip_force < math.inf:
             raise ValueError(f"grip_force must be positive and finite, or None, not {self.grip_force}")
+
+
+@dataclass
+class PhysicsConfig:
+    """How MuJoCo solves contacts. The defaults are those every recorded run used."""
+
+    # Passes of MuJoCo's "noslip" solver after its main one; 0 turns it off. MuJoCo's
+    # soft friction lets a loaded contact creep even inside the friction cone. A grip
+    # on a curved side loads friction with a share of the grip force, so the object
+    # creeps out of still fingers in seconds (GripperConfig.grip_force makes it
+    # faster). The passes remove that creep; the friction cone still applies.
+    noslip_iterations: int = 0
+
+    def __post_init__(self):
+        if self.noslip_iterations < 0:
+            raise ValueError(f"noslip_iterations must not be negative, not {self.noslip_iterations}")
 
 
 @dataclass
@@ -235,6 +266,7 @@ class StackConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     gripper: GripperConfig = field(default_factory=GripperConfig)
+    physics: PhysicsConfig = field(default_factory=PhysicsConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)
 
@@ -245,8 +277,9 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
     StackConfig()'s own defaults stay those of the first evaluations, so that every
     recorded run replays. This turns on what the evidence favored: the weighted camera
     self-calibration, the robot filter from the joint state, the table and the target
-    found from geometry instead of the simulator's labels, a held grip force, and D2
-    loosened so the fingers may enter unknown space.
+    found from geometry instead of the simulator's labels, a held grip force of 15 N per
+    finger, and D2 loosened so the fingers may enter unknown space. Every decided run
+    recorded before the grip study held 35 N instead.
     """
     config = config or StackConfig()
     camera = replace(
@@ -257,7 +290,7 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
         table_from_geometry=True,
     )
     segmentation = replace(config.segmentation, geometric=True, fit_table_plane=True)
-    gripper = replace(config.gripper, grip_force=35.0)
+    gripper = replace(config.gripper, grip_force=15.0)
     map_config = replace(config.map, fingers_enter_unknown=True)
     return replace(
         config, camera=camera, segmentation=segmentation, gripper=gripper, map=map_config

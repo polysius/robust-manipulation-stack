@@ -34,6 +34,7 @@ from robust_manipulation.data import (
     ConfigurationChecker,
     GraspCandidate,
     SensorFrame,
+    TableFloor,
     VoxelGrid,
     VoxelState,
 )
@@ -42,7 +43,8 @@ from robust_manipulation.evaluation.segment_score import SegmentScore, score_seg
 from robust_manipulation.grasping.cloud import remove_statistical_outliers, voxel_downsample
 from robust_manipulation.grasping.filtering import reachable_grasps
 from robust_manipulation.grasping.proposal import propose_grasps
-from robust_manipulation.grasping.segmentation import segment_target_mask
+from robust_manipulation.grasping.segmentation import TABLE_CLEARANCE, segment_target_mask
+from robust_manipulation.grasping.table_plane import fit_table_plane
 from robust_manipulation.guarded_approach import guarded_approach
 from robust_manipulation.mapping import (
     CameraFrustum,
@@ -56,7 +58,7 @@ from robust_manipulation.mapping import (
 )
 from robust_manipulation.mapping.registration import register_frames
 from robust_manipulation.mapping.robot_filter import joint_state_robot_filter
-from robust_manipulation.mapping.self_calibration import calibrate_frames
+from robust_manipulation.mapping.self_calibration import calibrate_frames, over_table_footprint
 from robust_manipulation.planning.collision import GridChecker
 from robust_manipulation.planning.prm import LazyPRM
 from robust_manipulation.planning.robot_model import PandaModel
@@ -501,7 +503,7 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
     shadow = _target_shadow(perception, config)
     target_region = transfer_free_mask(voxels, perception.target_hits, shadow)
 
-    def grid(finger_free_mask):
+    def grid(finger_free_mask, finger_floor=None):
         return build_collision_grid(
             voxels,
             config.map,
@@ -510,14 +512,30 @@ def build_grids(perception: Perception, config: StackConfig, robot: PandaModel, 
             robot_free_spheres=start_body,
             finger_free_mask=finger_free_mask,
             revision=perception.revision,
+            finger_floor=finger_floor,
         )
 
     grasp = grid(target_region)
     approach = grasp
-    if config.map.fingers_enter_unknown:
-        # The lift is included: it starts where the approach ends, fingers in unknown space.
-        approach = grid(target_region | (voxels.states == VoxelState.UNKNOWN))
+    if config.map.fingers_enter_unknown or config.map.fingers_to_table_plane:
+        # The lift is included: it starts where the approach ends. Transfer keeps the
+        # table's voxels, which the held object is checked against.
+        approach_free = target_region
+        if config.map.fingers_enter_unknown:
+            approach_free = target_region | (voxels.states == VoxelState.UNKNOWN)
+        floor = _table_floor(perception, config) if config.map.fingers_to_table_plane else None
+        approach = grid(approach_free, floor)
     return Grids(transit=grid(None), grasp=grasp, approach=approach, target_region=target_region)
+
+
+def _table_floor(perception: Perception, config: StackConfig) -> TableFloor:
+    """The table as the cameras see it, to hold the fingers above."""
+    points = np.vstack([frame.points for frame in perception.frames])
+    points = points[over_table_footprint(points, config.workspace)]
+    plane = fit_table_plane(points, config.workspace.table_top, TABLE_CLEARANCE)
+    return TableFloor(
+        config.workspace.table_top, plane.normal, plane.offset, config.map.finger_table_clearance
+    )
 
 
 def _target_shadow(perception: Perception, config: StackConfig) -> np.ndarray:

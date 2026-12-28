@@ -17,6 +17,7 @@ import os
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import time
@@ -223,13 +224,32 @@ VARIANTS |= {
 }
 
 
+# The decided stack with the fingers checked against the table's plane, so that grasps
+# low enough for thin objects pass.
+VARIANTS |= {
+    "decided-low-grasps-realistic": lambda config: _with_map(fingers_to_table_plane=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
+# The decided stack that still tries, as a last resort, a grasp whose padded width
+# leaves the open fingers less than their spare room.
+VARIANTS |= {
+    "decided-stroke-padding-realistic": lambda config: _with_grasp(padding_may_use_margin=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
 def _with_grip_force(force: float | None):
     """A held force per finger in newtons, or None for the hand's own spring."""
     return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
 
 
-# The decided stack with the hand's spring and with a lower held force, because the 35 N
-# chosen on the development targets lost light, round targets it had not seen.
+# The decided stack with each grip force of the grip study, because the 35 N chosen on
+# the development targets lost light, round targets it had not seen. The study chose
+# 15 N, which the decided stack now holds.
 VARIANTS |= {
     "decided-spring-realistic": lambda config: _with_grip_force(None)(VARIANTS["decided-realistic"](config)),
     "decided-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
@@ -265,6 +285,67 @@ for factor in (2, 3):
         f"default-realistic-{factor}x": _with_imperfections(worse_cell, self_calibrate=False),
         f"decided-realistic-{factor}x": _decided_in_cell(worse_cell),
     }
+
+# The low grasps let the fingers within 5 mm of the table, which a cell twice as bad can
+# exceed in table height alone, so they are also run there. And with each grip force,
+# since a lower grasp may need a different one.
+_low_grasps = _with_map(fingers_to_table_plane=True)
+VARIANTS |= {
+    "decided-low-grasps-realistic-2x": lambda config: _low_grasps(VARIANTS["decided-realistic-2x"](config)),
+    "decided-low-grasps-spring-realistic": lambda config: _with_grip_force(None)(
+        VARIANTS["decided-low-grasps-realistic"](config)
+    ),
+    "decided-low-grasps-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
+        VARIANTS["decided-low-grasps-realistic"](config)
+    ),
+}
+
+# Until the grip study (commit 681a4db) the decided stack held 35 N per finger, so these
+# names meant 35 N in every record taken at a commit before it. Each has a twin ending
+# in "-grip-force-35" that still does, so that those records replay.
+_DECIDED_BEFORE_THE_GRIP_STUDY = (
+    "decided",
+    "decided-realistic",
+    "decided-fingers-in-unknown",
+    "decided-fingers-in-unknown-realistic",
+    "decided-regrasp",
+    "decided-regrasp-realistic",
+    "decided-low-grasps-realistic",
+    "decided-realistic-2x",
+    "decided-realistic-3x",
+    "decided-low-grasps-realistic-2x",
+    "decided-stroke-padding-realistic",
+)
+
+
+def _at_35_newtons(build):
+    return lambda config: _grip_force_35(build(config))
+
+
+VARIANTS |= {f"{name}-grip-force-35": _at_35_newtons(VARIANTS[name]) for name in _DECIDED_BEFORE_THE_GRIP_STUDY}
+
+# The default and the decided stacks in a simulator whose loaded contacts do not creep
+# (PhysicsConfig.noslip_iterations), to weigh drops that the soft friction causes, and
+# the decided stack there with each force of the grip study.
+NOSLIP_ITERATIONS = 10
+
+
+def _without_creep(variant: str):
+    def change(config):
+        config = VARIANTS[variant](config)
+        return replace(config, physics=replace(config.physics, noslip_iterations=NOSLIP_ITERATIONS))
+
+    return change
+
+
+VARIANTS |= {
+    f"{name}-noslip-realistic": _without_creep(f"{name}-realistic")
+    for name in ("default", "decided", "decided-spring", "decided-grip-force-15", "decided-low-grasps")
+}
+VARIANTS["decided-grip-force-35-noslip-realistic"] = lambda config: _grip_force_35(
+    VARIANTS["decided-noslip-realistic"](config)
+)
+
 
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
@@ -307,6 +388,7 @@ def run_job(job: Job) -> dict:
     started = time.perf_counter()
     try:
         config = VARIANTS[job.variant](StackConfig())
+        record["config_digest"] = config_digest(config)
         spec = sample_scene_spec(
             np.random.default_rng(job.seed),
             config,
@@ -488,14 +570,18 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--no-oracle", action="store_true", help="skip the false-blocked oracle")
     parser.add_argument("--out", type=Path, help="JSON-lines output (default: results/eval-<time>.jsonl)")
     parser.add_argument("--summarize", type=Path, help="only summarize an existing JSON-lines file")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip the trials --out already holds, to finish a run that was cut off",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = _parse_args()
     if args.summarize:
-        records = [json.loads(line) for line in args.summarize.read_text().splitlines() if line]
-        print(format_summary(summarize(records)))
+        print(format_summary(summarize(_read_records(args.summarize))))
         return
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -506,10 +592,61 @@ def main() -> None:
         for scene_type in args.scene_types
         for seed in range(args.first_seed, args.first_seed + args.trials)
     ]
+    if args.resume:
+        jobs = _jobs_still_to_run(jobs, out_path)
     print(f"{len(jobs)} trials, writing {out_path}", flush=True)
     records = run_jobs(jobs, out_path, args.workers)
+    if args.resume:
+        records = _read_records(out_path)  # the summary covers the earlier trials too
     print()
     print(format_summary(summarize(records)))
+
+
+def config_digest(config: StackConfig) -> str:
+    """A short fingerprint of a configuration. A variant's name can change meaning
+    between commits, as the decided stack's did, and the digest tells the two apart."""
+    return hashlib.sha256(repr(config).encode()).hexdigest()[:16]
+
+
+def _trial_key(job: Job) -> tuple:
+    return (job.variant, job.scene_type, job.seed, job.object_set)
+
+
+def _read_records(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
+def _recorded_trials(path: Path) -> dict[tuple, str | None]:
+    """The trials a results file already holds, each with the digest of the
+    configuration it ran (None in records written before digests were). Records
+    written before object sets existed were all drawn from the development set."""
+    if not path.exists():
+        return {}
+    return {
+        (r["variant"], r["scene_type"], r["seed"], r.get("object_set", "development")): r.get("config_digest")
+        for r in _read_records(path)
+    }
+
+
+def _jobs_still_to_run(jobs: list[Job], path: Path) -> list[Job]:
+    """The jobs the results file does not hold yet.
+
+    Stops instead if the file holds one of these trials under a configuration other
+    than the one its variant names now, or under an unknown one, because finishing
+    the run would then mix two stacks under one name.
+    """
+    recorded = _recorded_trials(path)
+    current = {variant: config_digest(VARIANTS[variant](StackConfig())) for variant in {job.variant for job in jobs}}
+    mismatched = [
+        key for job in jobs if (key := _trial_key(job)) in recorded and recorded[key] != current[job.variant]
+    ]
+    if mismatched:
+        raise SystemExit(
+            f"{path} holds {len(mismatched)} of these trials under another or an unrecorded "
+            f"configuration, for example {mismatched[0]}. Resume from the commit that started "
+            "the run, or write to a new file."
+        )
+    return [job for job in jobs if _trial_key(job) not in recorded]
 
 
 if __name__ == "__main__":

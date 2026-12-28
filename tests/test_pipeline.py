@@ -1,4 +1,5 @@
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -244,6 +245,24 @@ def test_fingers_in_unknown_loosens_only_the_fingers_and_only_for_the_approach()
     assert not valid(off.approach)
     np.testing.assert_array_equal(on.transit.finger_blocked, off.transit.finger_blocked)
     np.testing.assert_array_equal(on.grasp.finger_blocked, off.grasp.finger_blocked)
+
+
+@pytest.mark.sim
+def test_the_table_floor_is_set_only_for_the_approach_and_only_with_its_flag():
+    config = StackConfig()
+    low = replace(config, map=replace(config.map, fingers_to_table_plane=True))
+    robot = PandaModel()
+    perception = _perception_unknown_below(0.3, config)
+    # A frame without points: the floor then falls back on the believed table.
+    perception.frames = [SimpleNamespace(points=np.zeros((0, 3)))]
+
+    plain = build_grids(perception, config, robot, DROP_OFF)
+    grids = build_grids(perception, low, robot, DROP_OFF)
+
+    assert plain.approach is plain.grasp and plain.approach.finger_floor is None
+    assert grids.transit.finger_floor is None and grids.grasp.finger_floor is None
+    assert grids.approach.finger_floor is not None
+
 
 
 def test_the_no_labels_variant_finds_the_robot_the_table_and_the_target_itself():

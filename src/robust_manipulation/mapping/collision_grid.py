@@ -13,7 +13,13 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 from robust_manipulation.config import MapConfig, WorkspaceConfig
-from robust_manipulation.data import CameraIntrinsics, CollisionGrid, VoxelGrid, VoxelState
+from robust_manipulation.data import (
+    CameraIntrinsics,
+    CollisionGrid,
+    TableFloor,
+    VoxelGrid,
+    VoxelState,
+)
 
 
 @dataclass(frozen=True)
@@ -67,13 +73,16 @@ def build_collision_grid(
     robot_free_spheres: tuple[np.ndarray, np.ndarray] | None = None,
     finger_free_mask: np.ndarray | None = None,
     revision: int = 0,
+    finger_floor: TableFloor | None = None,
 ) -> CollisionGrid:
     """Apply D2's policy, rules and exception, then compute the distance fields.
 
     `robot_free_spheres` is (centers (S, 3), radii (S,)) of the padded robot at
     the start state. `finger_free_mask` is a voxel mask that only the finger
     links may enter: the target's region from `transfer_free_mask`, plus all
-    unknown voxels with `fingers_enter_unknown`.
+    unknown voxels with `fingers_enter_unknown`. With `finger_floor`, the table's
+    voxels leave the finger field too, the cell model's among them, and the
+    checker tests the fingers' true shape against the floor instead.
     """
     blocked = voxels.states == VoxelState.OCCUPIED
     blocked |= _blocking_unknown(voxels, map_config, workspace_config, camera_frustum)
@@ -91,6 +100,8 @@ def build_collision_grid(
     if map_config.grasp_exception and finger_free_mask is not None:
         finger_blocked &= ~finger_free_mask
         finger_blocked |= cell
+    if finger_floor is not None:
+        finger_blocked &= ~_table_surface_mask(voxels, workspace_config, finger_floor)
 
     distance = _distance_to_blocked(blocked, voxels.resolution)
     if np.array_equal(blocked, finger_blocked):
@@ -106,6 +117,7 @@ def build_collision_grid(
         finger_blocked=finger_blocked,
         finger_distance=finger_distance,
         revision=revision,
+        finger_floor=finger_floor,
     )
 
 
@@ -228,6 +240,20 @@ def _table_column_mask(voxels: VoxelGrid, workspace: WorkspaceConfig) -> np.ndar
     in_y = np.abs(ys - center[1]) <= half[1]
     footprint = in_x[:, None] & in_y[None, :]
     return np.broadcast_to(footprint[:, :, None], voxels.shape).copy()
+
+
+def _table_surface_mask(
+    voxels: VoxelGrid, workspace: WorkspaceConfig, floor: TableFloor
+) -> np.ndarray:
+    """The table itself: the voxels over its footprint whose center is less than one
+    voxel above the floor. The sensor's noise puts the surface in that first layer.
+    """
+    column = _table_column_mask(voxels, workspace)
+    indices = np.argwhere(column)
+    low = indices[floor.height_above(voxels.centers_of(indices)) < voxels.resolution]
+    mask = np.zeros(voxels.shape, dtype=bool)
+    mask[tuple(low.T)] = True
+    return mask
 
 
 def _cell_model_mask(voxels: VoxelGrid, workspace: WorkspaceConfig) -> np.ndarray:
