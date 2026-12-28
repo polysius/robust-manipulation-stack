@@ -1,4 +1,5 @@
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -7,9 +8,11 @@ from test_grasping_clouds import box_cloud
 
 from robust_manipulation.config import StackConfig, WorkspaceConfig
 from robust_manipulation.data import CameraIntrinsics, SensorFrame
+from robust_manipulation.mapping import self_calibration
 from robust_manipulation.mapping.robot_filter import joint_state_robot_filter
 from robust_manipulation.mapping.self_calibration import (
     TABLE_BODY_ID,
+    WIDE_LIMITS,
     CalibrationPrior,
     Surface,
     calibrate_frames,
@@ -166,7 +169,48 @@ def test_a_correction_too_large_for_a_calibration_error_is_rejected():
     assert _is_identity(*solve_correction(table, NO_POINTS, NO_SURFACE, CAMERA))
 
 
+def test_the_wide_limits_accept_a_correction_the_default_ones_reject():
+    table = _tilted_table(np.random.default_rng(0), degrees=5.0)
+
+    rotation, translation = solve_correction(table, NO_POINTS, NO_SURFACE, CAMERA, limits=WIDE_LIMITS)
+
+    assert np.abs((table @ rotation.T + translation)[:, 2]).mean() < 0.002
+
+
+def test_the_wide_limits_still_reject_a_correction_beyond_them():
+    table = _tilted_table(np.random.default_rng(0), degrees=8.0)
+
+    assert _is_identity(*solve_correction(table, NO_POINTS, NO_SURFACE, CAMERA, limits=WIDE_LIMITS))
+
+
+@pytest.mark.parametrize("wide_limits, corrected", [(False, False), (True, True)])
+def test_the_flag_decides_whether_a_large_correction_reaches_the_frames(wide_limits, corrected, monkeypatch):
+    tilted = _tilted_table(np.random.default_rng(0), degrees=5.0)
+    frames = [_frame(tilted, np.full(len(tilted), TABLE_BODY_ID))]
+    config = StackConfig()
+    camera = replace(config.camera, self_calibration_wide_limits=wide_limits)
+    # The robot is out of view, so its surface is not needed.
+    monkeypatch.setattr(self_calibration, "robot_surface", lambda *args: NO_SURFACE)
+    monkeypatch.setattr(self_calibration, "robot_points", lambda frames: NO_POINTS)
+
+    moved_frames = calibrate_frames(frames, _scene_stub(replace(config, camera=camera)), config.workspace)
+
+    assert np.array_equal(moved_frames[0].points, tilted) is not corrected
+
+
 OBJECT_BODY_ID = 7
+
+
+def _scene_stub(config):
+    """What calibrate_frames reads of a scene, apart from the robot's surface."""
+    finger = SimpleNamespace(qpos=np.zeros(1))
+    return SimpleNamespace(
+        config=config,
+        model=None,
+        robot_body_ids=frozenset(),
+        imperfections=None,
+        data=SimpleNamespace(joint=lambda name: finger),
+    )
 
 
 def _frame(points, body_ids):

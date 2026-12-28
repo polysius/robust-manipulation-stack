@@ -56,9 +56,6 @@ _ITERATIONS_PER_DISTANCE = 10
 _MIN_NORMAL_COSINE = 0.8
 # Fewer matches than this and a part (table or robot) does not take part.
 _MIN_MATCHES = 100
-# A larger correction than calibration error explains means the match went wrong.
-_MAX_SHIFT = 0.05  # meters, of the cloud's centroid
-_MAX_TURN_DEGREES = 3.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +64,26 @@ class Surface:
 
     points: np.ndarray  # (N, 3)
     normals: np.ndarray  # (N, 3)
+
+
+@dataclass(frozen=True)
+class CorrectionLimits:
+    """The largest correction the fit may make.
+
+    A larger one than calibration error explains means the match went wrong, and
+    the camera's pose is then left as it was.
+    """
+
+    max_shift: float  # meters, of the cloud's centroid
+    max_turn_degrees: float
+
+
+DEFAULT_LIMITS = CorrectionLimits(max_shift=0.05, max_turn_degrees=3.0)
+# For a cell that drifts further than the stack believes, where the default drops
+# corrections that are right (CameraConfig.self_calibration_wide_limits). A 6 degree
+# turn about the camera moves points 1 m from it by 10 cm, so the shift limit has
+# to be above that.
+WIDE_LIMITS = CorrectionLimits(max_shift=0.15, max_turn_degrees=6.0)
 
 
 @dataclass(frozen=True)
@@ -107,6 +124,7 @@ def calibrate_frames(
         robot,
         frames[0].camera_position,
         prior,
+        WIDE_LIMITS if camera.self_calibration_wide_limits else DEFAULT_LIMITS,
     )
     return [moved(frame, rotation, translation) for frame in frames]
 
@@ -245,6 +263,7 @@ def solve_correction(
     surface: Surface,
     viewpoint: np.ndarray,
     prior: CalibrationPrior | None = None,
+    limits: CorrectionLimits = DEFAULT_LIMITS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The rigid motion (rotation, translation) that lays what was seen onto what is known.
 
@@ -252,7 +271,7 @@ def solve_correction(
     `viewpoint`. Point-to-plane ICP against the plane z = 0 and `surface`, taking
     both at their word unless there is a `prior`.
     Returns the identity when too little of either is in view or the answer is
-    implausible.
+    beyond `limits`.
     """
     identity = np.eye(3), np.zeros(3)
     table = voxel_downsample(table, _TABLE_VOXEL)
@@ -310,7 +329,7 @@ def solve_correction(
 
     shift = np.linalg.norm(center @ rotation.T + translation - center)
     turn = np.degrees(Rotation.from_matrix(rotation).magnitude())
-    if shift > _MAX_SHIFT or turn > _MAX_TURN_DEGREES:
+    if shift > limits.max_shift or turn > limits.max_turn_degrees:
         return identity
     return rotation, translation
 

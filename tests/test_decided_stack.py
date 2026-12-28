@@ -82,7 +82,13 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
 
 
 # Names first recorded after the grip study, so with no 35 N records to replay.
-ADDED_SINCE_THE_GRIP_STUDY = {"decided-noslip-realistic", "decided-low-grasps-noslip-realistic"}
+ADDED_SINCE_THE_GRIP_STUDY = {
+    "decided-noslip-realistic",
+    "decided-low-grasps-noslip-realistic",
+    "decided-wide-calibration-realistic",
+    "decided-wide-calibration-realistic-2x",
+    "decided-wide-calibration-realistic-3x",
+}
 
 
 def test_every_name_the_grip_study_changed_has_a_35_newton_twin():
@@ -124,3 +130,13 @@ def test_the_35_newton_noslip_variant_changes_only_the_force():
 
     assert forced.gripper.grip_force == 35.0
     assert replace(forced, gripper=noslip.gripper) == noslip
+
+
+def test_the_wide_calibration_variants_change_only_the_flag():
+    for cell in ("", "-2x", "-3x"):
+        decided = VARIANTS[f"decided-realistic{cell}"](StackConfig())
+        wide = VARIANTS[f"decided-wide-calibration-realistic{cell}"](StackConfig())
+
+        assert wide.camera.self_calibration_wide_limits and not decided.camera.self_calibration_wide_limits
+        assert replace(wide, camera=decided.camera) == decided
+        assert replace(wide.camera, self_calibration_wide_limits=False) == decided.camera
