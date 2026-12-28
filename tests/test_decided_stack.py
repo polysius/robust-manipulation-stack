@@ -86,6 +86,9 @@ ADDED_SINCE_THE_GRIP_STUDY = {
     "decided-noslip-realistic",
     "decided-low-grasps-noslip-realistic",
     "decided-approach-stop-realistic",
+    "decided-wide-calibration-realistic",
+    "decided-wide-calibration-realistic-2x",
+    "decided-wide-calibration-realistic-3x",
 }
 
 
@@ -136,3 +139,13 @@ def test_the_approach_stop_variant_changes_only_its_flag():
 
     assert changed.approach.give_up_when_pressing and not decided.approach.give_up_when_pressing
     assert replace(changed, approach=decided.approach) == decided
+
+
+def test_the_wide_calibration_variants_change_only_the_flag():
+    for cell in ("", "-2x", "-3x"):
+        decided = VARIANTS[f"decided-realistic{cell}"](StackConfig())
+        wide = VARIANTS[f"decided-wide-calibration-realistic{cell}"](StackConfig())
+
+        assert wide.camera.self_calibration_wide_limits and not decided.camera.self_calibration_wide_limits
+        assert replace(wide, camera=decided.camera) == decided
+        assert replace(wide.camera, self_calibration_wide_limits=False) == decided.camera

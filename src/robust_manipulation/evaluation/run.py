@@ -312,6 +312,16 @@ VARIANTS |= {
     ),
 }
 
+# The decided stack that accepts larger camera corrections, in the realistic cell and in
+# the worse ones, where the default limits drop corrections.
+_wide_limits = _with_camera(self_calibration_wide_limits=True)
+VARIANTS |= {
+    f"decided-wide-calibration-realistic{cell}": lambda config, cell=cell: _wide_limits(
+        VARIANTS[f"decided-realistic{cell}"](config)
+    )
+    for cell in ("", "-2x", "-3x")
+}
+
 # Until the grip study (commit 681a4db) the decided stack held 35 N per finger, so these
 # names meant 35 N in every record taken at a commit before it. Each has a twin ending
 # in "-grip-force-35" that still does, so that those records replay.

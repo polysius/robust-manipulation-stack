@@ -70,6 +70,9 @@ class CameraConfig:
     # sigmas above), so that a robot model or table that is slightly off cannot drag
     # the camera in directions the cell barely measures.
     self_calibration_prior: bool = False
+    # With self_calibrate: accept larger corrections (self_calibration.WIDE_LIMITS), for
+    # a camera that is further off than the limits for calibration error allow.
+    self_calibration_wide_limits: bool = False
     # For that fit: how far the table and the robot model may be from the real ones.
     self_calibration_surface_sigma: float = 0.001  # meters
     # With self_calibrate: find the table's points in the cloud (the plane near the believed
