@@ -1,10 +1,12 @@
 import numpy as np
 import pytest
 
+from robust_manipulation import pipeline
 from robust_manipulation.grasping import proposal
 from robust_manipulation.config import RegraspConfig, StackConfig
 from robust_manipulation.data import GraspCandidate
 from robust_manipulation.evaluation.run import VARIANTS
+from robust_manipulation.guarded_approach import ApproachResult
 from robust_manipulation.pipeline import run_trial
 from robust_manipulation.planning.robot_model import PandaModel
 from robust_manipulation.regrasp import detect_failed_grasp, skip_near_failed
@@ -120,6 +122,44 @@ def test_a_grasp_that_holds_the_first_time_runs_the_same_with_more_attempts_allo
     assert one.grasp_attempts == three.grasp_attempts
     checks = lambda result: [(s["query"], s.get("collision_checks")) for s in result.plan_stats]
     assert checks(one) == checks(three)
+
+
+def _make_the_first_approach_give_up(monkeypatch):
+    """Report the first approach as given up, with the arm backed out to its pre-grasp."""
+    approach = pipeline.guarded_approach
+    calls = []
+
+    def give_up_first(executor, robot, checker, candidate, path, q_lift, give_up_when_pressing):
+        calls.append(candidate)
+        if len(calls) > 1:
+            return approach(executor, robot, checker, candidate, path, q_lift, give_up_when_pressing)
+        stayed = executor.follow(path[:1])
+        return ApproachResult([stayed], corrections=3, lift_path=None, gave_up=True)
+
+    monkeypatch.setattr(pipeline, "guarded_approach", give_up_first)
+
+
+@pytest.mark.sim
+def test_a_given_up_grasp_is_followed_by_the_next_one(robot, monkeypatch):
+    _make_the_first_approach_give_up(monkeypatch)
+
+    result = _run(robot, max_attempts=3)
+
+    assert result.outcome == "success"
+    assert (result.attempts, result.success_attempt) == (2, 2)
+    assert result.grasp_attempts[0]["detected_failure"] == "gave_up"
+    assert result.grasp_attempts[0]["closed_width"] is None
+
+
+@pytest.mark.sim
+def test_without_regrasping_a_given_up_grasp_ends_the_trial(robot, monkeypatch):
+    _make_the_first_approach_give_up(monkeypatch)
+
+    result = _run(robot, max_attempts=1)
+
+    assert result.outcome == "grasp_failed"
+    assert result.attempts == 1 and result.retry_stopped_by is None
+    assert result.grasp_attempts[0]["detected_failure"] == "gave_up"
 
 
 def test_the_regrasp_variant_only_allows_more_attempts():

@@ -79,7 +79,11 @@ class Executor:
         self._rest_heights = scene.data.xipos[:, 2].copy()
 
     def follow(
-        self, path: np.ndarray, finger_force_limit: float | None = None, slow: bool = False
+        self,
+        path: np.ndarray,
+        finger_force_limit: float | None = None,
+        slow: bool = False,
+        limit_while_settling: bool = False,
     ) -> ExecutionResult:
         """Move through the (K, 7) joint waypoints at a bounded joint speed.
 
@@ -88,7 +92,9 @@ class Executor:
 
         With `finger_force_limit` in newtons, the arm moves slowly and stops where
         it is as soon as a finger presses on anything harder than that. With
-        `slow`, it moves at that same speed but does not stop.
+        `slow`, it moves at that same speed but does not stop. The limit covers
+        the motion along the path; with `limit_while_settling` it also covers the
+        wait at the end for the servos to arrive.
         """
         data, dt = self.scene.data, self.scene.model.opt.timestep
         start_time = data.time
@@ -115,6 +121,10 @@ class Executor:
             if self._arm_error(command) < _GOAL_TOLERANCE:
                 break
             self._step(contacts)
+            if limit_while_settling:
+                stopped_by = self._fingers_pressing(finger_force_limit)
+                if stopped_by:
+                    return self._stop(contacts, start_time, stopped_by)
         return self._result(contacts, start_time, self._arm_error(command) < _GOAL_TOLERANCE)
 
     def _stop(

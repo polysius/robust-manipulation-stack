@@ -200,6 +200,15 @@ class GripperConfig:
 
 
 @dataclass
+class ApproachConfig:
+    """The hand's way down onto the grasp (guarded_approach.py)."""
+
+    # Give a grasp up, and back out, when a finger presses harder than the hand is rated
+    # for before the hand is down. Off, the hand goes on whatever force that takes.
+    give_up_when_pressing: bool = False
+
+
+@dataclass
 class RegraspConfig:
     """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
 
@@ -250,6 +259,7 @@ class StackConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     gripper: GripperConfig = field(default_factory=GripperConfig)
+    approach: ApproachConfig = field(default_factory=ApproachConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)
 

@@ -100,3 +100,11 @@ def test_the_stroke_padding_variant_changes_only_its_flag():
 
     assert changed.grasp.padding_may_use_margin and not decided.grasp.padding_may_use_margin
     assert replace(changed, grasp=decided.grasp) == decided
+
+
+def test_the_approach_stop_variant_changes_only_its_flag():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    changed = VARIANTS["decided-approach-stop-realistic"](StackConfig())
+
+    assert changed.approach.give_up_when_pressing and not decided.approach.give_up_when_pressing
+    assert replace(changed, approach=decided.approach) == decided
