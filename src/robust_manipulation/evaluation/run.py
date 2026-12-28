@@ -233,6 +233,15 @@ VARIANTS |= {
 }
 
 
+# The decided stack that still tries, as a last resort, a grasp whose padded width
+# leaves the open fingers less than their spare room.
+VARIANTS |= {
+    "decided-stroke-padding-realistic": lambda config: _with_grasp(padding_may_use_margin=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
 def _with_grip_force(force: float | None):
     """A held force per finger in newtons, or None for the hand's own spring."""
     return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
@@ -292,8 +301,8 @@ VARIANTS |= {
 }
 
 # Until the grip study (commit 681a4db) the decided stack held 35 N per finger, so these
-# names meant 35 N in every record taken before it. Each has a twin ending in
-# "-grip-force-35" that still does, so that those records replay.
+# names meant 35 N in every record taken at a commit before it. Each has a twin ending
+# in "-grip-force-35" that still does, so that those records replay.
 _DECIDED_BEFORE_THE_GRIP_STUDY = (
     "decided",
     "decided-realistic",
@@ -305,6 +314,7 @@ _DECIDED_BEFORE_THE_GRIP_STUDY = (
     "decided-realistic-2x",
     "decided-realistic-3x",
     "decided-low-grasps-realistic-2x",
+    "decided-stroke-padding-realistic",
 )
 
 

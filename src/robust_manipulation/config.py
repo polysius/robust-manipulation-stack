@@ -178,6 +178,10 @@ class GraspConfig:
     # Propose and score grasps on the target's points completed by mirror symmetry
     # (grasping/shape_completion.py). The collision map does not change.
     symmetry_completion: bool = False
+    # A grasp whose seen width fits with the fingers' spare room, but whose width
+    # padded for the unseen side only fits without it, is offered after all others.
+    # The guess about the unseen side then spends the spare room. Off by default.
+    padding_may_use_margin: bool = False
 
 
 @dataclass

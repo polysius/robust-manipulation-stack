@@ -12,7 +12,7 @@ import numpy as np
 from robust_manipulation.config import GraspConfig
 from robust_manipulation.data import GraspCandidate, SensorFrame
 
-from .pca_grasps import centroid_grasps, generate_candidates
+from .pca_grasps import centroid_grasps, generate_candidates, spends_width_margin
 from .scoring import rank_candidates
 from .shape_completion import complete_by_symmetry
 
@@ -39,7 +39,7 @@ def propose_grasps(
         raise ValueError(f"unknown grasp strategy: {config.strategy!r}")
 
     candidates = generate_candidates(points, config, camera_positions)
-    ranked = rank_candidates(candidates, points, rng, config=config)
+    ranked = _rank_tight_fits_last(candidates, points, config, rng)
     if config.strategy == "ranked":
         return ranked
     # The ranking still runs above so that it uses up the same draws from the
@@ -47,3 +47,23 @@ def propose_grasps(
     # comes from a child stream, which leaves the trial's stream where it is.
     order = rng.spawn(1)[0].permutation(len(candidates))
     return [candidates[index] for index in order]
+
+
+def _rank_tight_fits_last(
+    candidates: list[GraspCandidate],
+    points: np.ndarray,
+    config: GraspConfig,
+    rng: np.random.Generator,
+) -> list[GraspCandidate]:
+    """Best first, but a grasp that spends the fingers' spare room only after all others.
+
+    Only padding_may_use_margin yields such grasps. They are a last resort, and
+    are ranked on a child stream so that the other grasps, and the plan found
+    among them, stay what they are without the flag.
+    """
+    roomy = [c for c in candidates if not spends_width_margin(c, config)]
+    tight = [c for c in candidates if spends_width_margin(c, config)]
+    ranked = rank_candidates(roomy, points, rng, config=config)
+    if tight:
+        ranked += rank_candidates(tight, points, rng.spawn(1)[0], config=config)
+    return ranked

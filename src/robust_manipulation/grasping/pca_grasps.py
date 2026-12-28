@@ -10,6 +10,11 @@ Widths measured along the view direction come out larger, which makes the
 generator prefer closing across extents it has seen. With symmetry completion
 the cloud already has a far side, so it is not padded.
 
+The open fingers need WIDTH_MARGIN beyond the object's width. On a wide object the
+padding and that margin together can exceed the stroke although what the camera
+saw fits with room to spare. GraspConfig.padding_may_use_margin then keeps the
+grasp, as long as the padded width still fits between the open fingers.
+
 With several cameras, the padding follows the average of their viewing
 directions. It shrinks as the views spread apart, because one camera then sees
 the sides another cannot, and vanishes for two cameras facing each other.
@@ -90,9 +95,9 @@ def generate_candidates(
         return []
     if camera_positions is None:
         camera_positions = CameraConfig().position
-    cloud = voxel_downsample(points, config.downsample_voxel)
+    seen = cloud = voxel_downsample(points, config.downsample_voxel)
     if not config.symmetry_completion:
-        cloud = _thicken_hidden_side(cloud, np.atleast_2d(camera_positions))
+        cloud = _thicken_hidden_side(seen, np.atleast_2d(camera_positions))
     _, top = robust_bounds(cloud[:, 2])
 
     candidates = []
@@ -102,6 +107,7 @@ def generate_candidates(
         narrower = min((axis_u, axis_v), key=lambda axis: _extent(cloud, axis)[1])
         candidates += _candidates_around(
             cloud,
+            seen,
             base=_tcp_rotation(approach=DOWN, closing=narrower),
             anchor=center,
             tilts=TOP_TILT_DEGREES[: config.num_approach_tilts],
@@ -115,12 +121,18 @@ def generate_candidates(
                 # This closing sign makes a positive tilt point the approach downward.
                 candidates += _candidates_around(
                     cloud,
+                    seen,
                     base=_tcp_rotation(approach=approach, closing=np.cross(approach, DOWN)),
                     anchor=side_anchor,
                     tilts=SIDE_TILT_DEGREES[: config.num_approach_tilts],
                     config=config,
                 )
     return candidates
+
+
+def spends_width_margin(candidate: GraspCandidate, config: GraspConfig) -> bool:
+    """Whether the open fingers have less than WIDTH_MARGIN beyond the candidate's width."""
+    return candidate.width + WIDTH_MARGIN > config.max_opening
 
 
 def centroid_grasps(points: np.ndarray, config: GraspConfig) -> list[GraspCandidate]:
@@ -239,8 +251,20 @@ def _tcp_rotation(approach: np.ndarray, closing: np.ndarray) -> np.ndarray:
     return np.column_stack([np.cross(closing, approach), closing, approach])
 
 
+def _fits_hand(width: float, seen_width: float, config: GraspConfig) -> bool:
+    """Whether the open fingers fit around an object `width` wide, `seen_width` of it seen."""
+    if width + WIDTH_MARGIN <= config.max_opening:
+        return True
+    return (
+        config.padding_may_use_margin
+        and seen_width + WIDTH_MARGIN <= config.max_opening
+        and width <= config.max_opening
+    )
+
+
 def _candidates_around(
     cloud: np.ndarray,
+    seen: np.ndarray,
     base: np.ndarray,
     anchor: np.ndarray,
     tilts: tuple[int, ...],
@@ -248,6 +272,7 @@ def _candidates_around(
 ) -> list[GraspCandidate]:
     """Vary tilt, roll and depth around one base orientation.
 
+    `cloud` is `seen` with the padding for the unseen side, if it got any.
     `anchor` is the middle of the object at the height the approach line aims through.
     """
     candidates = []
@@ -261,7 +286,7 @@ def _candidates_around(
             closing = rotation[:, 1]
 
             middle, width = _extent(cloud, closing)
-            if width + WIDTH_MARGIN > config.max_opening:
+            if not _fits_hand(width, _extent(seen, closing)[1], config):
                 continue
             centered = anchor + (middle - anchor @ closing) * closing
 

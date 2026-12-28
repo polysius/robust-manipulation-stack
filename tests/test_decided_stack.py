@@ -92,3 +92,11 @@ def test_every_name_the_grip_study_changed_has_a_35_newton_twin():
         twin = VARIANTS[f"{name}-grip-force-35"](StackConfig())
 
         assert twin == replace(config, gripper=replace(config.gripper, grip_force=35.0))
+
+
+def test_the_stroke_padding_variant_changes_only_its_flag():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    changed = VARIANTS["decided-stroke-padding-realistic"](StackConfig())
+
+    assert changed.grasp.padding_may_use_margin and not decided.grasp.padding_may_use_margin
+    assert replace(changed, grasp=decided.grasp) == decided
