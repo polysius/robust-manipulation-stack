@@ -256,8 +256,9 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
     StackConfig()'s own defaults stay those of the first evaluations, so that every
     recorded run replays. This turns on what the evidence favored: the weighted camera
     self-calibration, the robot filter from the joint state, the table and the target
-    found from geometry instead of the simulator's labels, a held grip force, and D2
-    loosened so the fingers may enter unknown space.
+    found from geometry instead of the simulator's labels, a held grip force of 15 N per
+    finger, and D2 loosened so the fingers may enter unknown space. Every decided run
+    recorded before the grip study held 35 N instead.
     """
     config = config or StackConfig()
     camera = replace(
@@ -268,7 +269,7 @@ def decided_stack(config: StackConfig | None = None) -> StackConfig:
         table_from_geometry=True,
     )
     segmentation = replace(config.segmentation, geometric=True, fit_table_plane=True)
-    gripper = replace(config.gripper, grip_force=35.0)
+    gripper = replace(config.gripper, grip_force=15.0)
     map_config = replace(config.map, fingers_enter_unknown=True)
     return replace(
         config, camera=camera, segmentation=segmentation, gripper=gripper, map=map_config

@@ -237,11 +237,17 @@ def _with_grip_force(force: float | None):
     return lambda config: replace(config, gripper=replace(config.gripper, grip_force=force))
 
 
-# The decided stack with the hand's spring and with a lower held force, because the 35 N
-# chosen on the development targets lost light, round targets it had not seen.
+# The decided stack with each grip force of the grip study, because the 35 N chosen on
+# the development targets lost light, round targets it had not seen. The study chose
+# 15 N, which the decided stack now holds. Until then every decided-* name held 35 N, so
+# the "-35" names replay those records.
 VARIANTS |= {
     "decided-spring-realistic": lambda config: _with_grip_force(None)(VARIANTS["decided-realistic"](config)),
     "decided-grip-force-15-realistic": lambda config: _with_grip_force(15.0)(
+        VARIANTS["decided-realistic"](config)
+    ),
+    "decided-grip-force-35": lambda config: _with_grip_force(35.0)(decided_stack(config)),
+    "decided-grip-force-35-realistic": lambda config: _with_grip_force(35.0)(
         VARIANTS["decided-realistic"](config)
     ),
 }
