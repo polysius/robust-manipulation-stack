@@ -785,6 +785,22 @@ In the forced sugar box replay, at three offsets, the hand without it pressed wi
 
 **Written before its run.** After the noslip runs, `decided-approach-stop-realistic` runs on the development objects, seeds 200 to 239, and the held-out objects, seeds 700 to 739, paired with the 15 N records of the grip study (`decided-grip-force-15-realistic`). It joins `decided_stack` if it adds no collision and no planned path that collides in ground truth, and loses at most 2 successes net over the 240 trials, since it trades a few grasps a real hand could not make safely for not pressing past the hand's rating. Joining after the confirmation, it would be a change the confirmation does not cover.
 
+## Self-calibration that discards a right fit
+
+Self-calibration discards its fit when the correction would move the cloud's centroid more than 50 mm or turn the camera more than 3°, on the view that so large a correction means the match went wrong. A worker replayed only the sensing and self-calibration of the decided stack on the robustness curve's development seeds 600 to 639, matching the runner's scenes and noise, and joined them with the recorded outcomes at 35 N (`results/selfcal-rejections/`, `analyze.txt`):
+
+| Cell | Fits discarded, of 120 | Seeds | Error at the objects when discarded, median | Had they been applied | Applied would be worse |
+|---|---|---|---|---|---|
+| Realistic | 0 | 0 of 40 | | | |
+| Twice as bad | 24 | 8 of 40 | 52.9 mm | 13.6 mm | 0 of 24 |
+| Three times as bad | 54 | 18 of 40 | 60.4 mm | 16.4 mm | 0 of 54 |
+
+The error is the camera's root mean square pose error over the area where the objects stand. Every discarded fit was right, and the stack acted on a camera it had measured as off by several centimeters. Those trials succeeded in 2 of 24 and 5 of 54, against 72 of 96 and 40 of 66 where the fit was kept, and they hold every collision and every planned path that collided in ground truth in those cells: 2 each. The same scenes in the realistic cell succeeded in 14 of the 24 and 38 of the 54, but the discarded trials also drew larger camera errors, so how much the discarding itself costs needs a full run. In the realistic cell nothing was discarded, so the final confirmation does not touch this.
+
+`CameraConfig.self_calibration_wide_limits` (commit 5503571, merged in 6fc10a0, off by default) raises the limits to 150 mm and 6°, so that a grossly failed match is still discarded; the largest fits seen were 90 mm and 3.6°. In the same replays it discards nothing, leaves the camera worse in no trial, and brings the error at the objects to 14.8 mm at the 90th percentile in the cell twice as bad, against 52.3 mm without it; in the cell three times as bad, 25.6 mm against 75.7 mm (`step3.jsonl`). The new limits are the worker's judgment, not tuned on outcomes, and what they would let through after a match that truly failed was not seen.
+
+**Written before its run.** After the approach give-up run, the decided stack with and without the wide limits runs on the development objects at seeds 1100 to 1139, which no run has used, in the realistic cell and the cells two and three times as bad (`decided-realistic`, `decided-realistic-2x` and `decided-realistic-3x` against their `decided-wide-calibration-realistic` twins, 720 trials, `results/selfcal-rejections/run.sh`). The wide limits join `decided_stack` if, summed over the 2x and 3x cells, they gain more trials than they lose, with no more collisions and no more planned paths that collide in ground truth than without them, and if they lose no trial in the realistic cell. Joining after the confirmation, they would be a change the confirmation does not cover.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
