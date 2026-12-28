@@ -289,6 +289,25 @@ VARIANTS |= {
     ),
 }
 
+# The decided stack in a simulator whose loaded contacts do not creep
+# (PhysicsConfig.noslip_iterations), to weigh drops that the soft friction causes.
+NOSLIP_ITERATIONS = 10
+
+
+def _without_creep(variant: str):
+    def change(config):
+        config = VARIANTS[variant](config)
+        return replace(config, physics=replace(config.physics, noslip_iterations=NOSLIP_ITERATIONS))
+
+    return change
+
+
+VARIANTS |= {
+    f"{name}-noslip-realistic": _without_creep(f"{name}-realistic")
+    for name in ("decided", "decided-spring", "decided-grip-force-15", "decided-low-grasps")
+}
+
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

@@ -196,6 +196,22 @@ class GripperConfig:
 
 
 @dataclass
+class PhysicsConfig:
+    """How MuJoCo solves contacts. The defaults are those every recorded run used."""
+
+    # Passes of MuJoCo's "noslip" solver after its main one; 0 turns it off. MuJoCo's
+    # soft friction lets a loaded contact creep even inside the friction cone. A grip
+    # on a curved side loads friction with a share of the grip force, so the object
+    # creeps out of still fingers in seconds (GripperConfig.grip_force makes it
+    # faster). The passes remove that creep; the friction cone still applies.
+    noslip_iterations: int = 0
+
+    def __post_init__(self):
+        if self.noslip_iterations < 0:
+            raise ValueError(f"noslip_iterations must not be negative, not {self.noslip_iterations}")
+
+
+@dataclass
 class RegraspConfig:
     """Trying again after a grasp the gripper reports as failed. One attempt turns it off."""
 
@@ -246,6 +262,7 @@ class StackConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     gripper: GripperConfig = field(default_factory=GripperConfig)
+    physics: PhysicsConfig = field(default_factory=PhysicsConfig)
     regrasp: RegraspConfig = field(default_factory=RegraspConfig)
     imperfections: ImperfectionConfig = field(default_factory=ImperfectionConfig)
 

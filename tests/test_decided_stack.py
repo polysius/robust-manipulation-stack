@@ -72,3 +72,13 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
         changed = VARIANTS[name](StackConfig())
         assert changed.gripper.grip_force == force
         assert replace(changed, gripper=low.gripper) == low
+
+
+def test_the_noslip_variants_change_only_the_contact_solver():
+    for name in ("decided", "decided-spring", "decided-grip-force-15", "decided-low-grasps"):
+        base = VARIANTS[f"{name}-realistic"](StackConfig())
+        noslip = VARIANTS[f"{name}-noslip-realistic"](StackConfig())
+
+        assert base.physics.noslip_iterations == 0
+        assert noslip.physics.noslip_iterations > 0
+        assert replace(noslip, physics=base.physics) == base
