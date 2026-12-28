@@ -10,7 +10,8 @@ The steps follow docs/decisions.md:
 - plan with one lazy PRM (D3): start to pre-grasp, then post-lift to a fixed
   drop-off configuration with the target attached; the approach, closing and
   lift are short straight motions, and the approach stops and shifts when a
-  finger touches something early;
+  finger touches something early, or optionally gives the grasp up when a finger
+  presses too hard;
 - if the gripper reports that it holds nothing, get clear, look again and try
   another grasp, up to the configured number of attempts (one by default);
 - execute in MuJoCo, holding the object by friction, and compare every planned
@@ -66,7 +67,7 @@ from robust_manipulation.planning.samplers import make_sampler
 from robust_manipulation.planning.straight_line import is_path_valid, straight_line_path
 from robust_manipulation.regrasp import detect_failed_grasp, return_to_start, skip_near_failed
 from robust_manipulation.sim.camera import DepthCamera, draw_extrinsic_error
-from robust_manipulation.sim.execution import Executor
+from robust_manipulation.sim.execution import ExecutionResult, Executor
 from robust_manipulation.sim.ground_truth import GroundTruth
 from robust_manipulation.sim.imperfections import imperfection_stream
 from robust_manipulation.sim.scene import Scene, SceneSpec, build_scene
@@ -230,6 +231,7 @@ def run_trial(
             execution = execute(
                 executor, plan, robot, proposal.approach_checker, config.regrasp.empty_width,
                 stop_on_failed_grasp=attempt < config.regrasp.max_attempts,
+                give_up_when_pressing=config.approach.give_up_when_pressing,
             )
         _record_attempt(result, attempt, execution)
         # A collision has already decided the outcome, so nothing is left to retry for.
@@ -664,12 +666,14 @@ class Execution:
     collided: bool  # the robot touched something other than the target
     touched_target_before_close: bool
     approach_corrections: int
-    closed_width: float  # finger opening after closing, meters
-    lifted_width: float  # and after the lift
+    closed_width: float | None  # finger opening after closing, meters; None if it never closed
+    lifted_width: float | None  # and after the lift
     final_width: float  # and where the motion ended
-    detected_failure: str | None  # what the finger widths say, see detect_failed_grasp
+    # What the finger widths say (see detect_failed_grasp), or "gave_up" if the
+    # approach gave the grasp up before closing.
+    detected_failure: str | None
     held_after_lift: bool  # ground truth at the same moment, to score the detector
-    stopped: bool  # the failure ended the run after the lift, without the transfer
+    stopped: bool  # the failure ended the run before the transfer, for another attempt
     succeeded: bool  # ground truth: the target is still up in the hand at the end
 
 
@@ -680,18 +684,23 @@ def execute(
     approach_checker: ConfigurationChecker,
     empty_width: float,
     stop_on_failed_grasp: bool = False,
+    give_up_when_pressing: bool = False,
 ) -> Execution:
     """Run the plan in simulation.
 
     With `stop_on_failed_grasp`, a grasp the finger widths show as failed ends the
-    run after the lift, so that another attempt can follow.
+    run after the lift, so that another attempt can follow. With
+    `give_up_when_pressing`, a grasp the approach gives up ends the run there.
     """
     target = executor.scene.target_body_id
     before_close = [executor.open_gripper(), executor.follow(plan.transit_path)]
     approach = guarded_approach(
-        executor, robot, approach_checker, plan.candidate, plan.approach_path, plan.q_lift
+        executor, robot, approach_checker, plan.candidate, plan.approach_path, plan.q_lift,
+        give_up_when_pressing,
     )
     before_close += approach.motions
+    if approach.gave_up:
+        return _given_up(before_close, approach.corrections, stop_on_failed_grasp)
     close = executor.close_gripper()
     lift = executor.follow(approach.lift_path)
     from_close = [close, lift]
@@ -712,6 +721,22 @@ def execute(
         held_after_lift=held_after_lift,
         stopped=stopped,
         succeeded=not stopped and executor.grasp_succeeded(target, SUCCESS_LIFT),
+    )
+
+
+def _given_up(motions: list[ExecutionResult], corrections: int, stopped: bool) -> Execution:
+    """A grasp the approach gave up: the hand is back out, still open and empty."""
+    return Execution(
+        collided=any(motion.collided for motion in motions),
+        touched_target_before_close=any(motion.touched_target for motion in motions),
+        approach_corrections=corrections,
+        closed_width=None,
+        lifted_width=None,
+        final_width=motions[-1].finger_opening,
+        detected_failure="gave_up",
+        held_after_lift=False,
+        stopped=stopped,
+        succeeded=False,
     )
 
 

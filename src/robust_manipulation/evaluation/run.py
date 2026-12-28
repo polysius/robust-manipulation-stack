@@ -49,6 +49,10 @@ def _with_grasp(**changes):
     return lambda config: replace(config, grasp=replace(config.grasp, **changes))
 
 
+def _with_approach(**changes):
+    return lambda config: replace(config, approach=replace(config.approach, **changes))
+
+
 def _with_camera(**changes):
     return lambda config: replace(config, camera=replace(config.camera, **changes))
 
@@ -237,6 +241,14 @@ VARIANTS |= {
 # leaves the open fingers less than their spare room.
 VARIANTS |= {
     "decided-stroke-padding-realistic": lambda config: _with_grasp(padding_may_use_margin=True)(
+        VARIANTS["decided-realistic"](config)
+    ),
+}
+
+
+# The decided stack that gives up a grasp it cannot finish without pressing on the object.
+VARIANTS |= {
+    "decided-approach-stop-realistic": lambda config: _with_approach(give_up_when_pressing=True)(
         VARIANTS["decided-realistic"](config)
     ),
 }

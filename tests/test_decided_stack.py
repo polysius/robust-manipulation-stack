@@ -82,7 +82,11 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
 
 
 # Names first recorded after the grip study, so with no 35 N records to replay.
-ADDED_SINCE_THE_GRIP_STUDY = {"decided-noslip-realistic", "decided-low-grasps-noslip-realistic"}
+ADDED_SINCE_THE_GRIP_STUDY = {
+    "decided-noslip-realistic",
+    "decided-low-grasps-noslip-realistic",
+    "decided-approach-stop-realistic",
+}
 
 
 def test_every_name_the_grip_study_changed_has_a_35_newton_twin():
@@ -124,3 +128,11 @@ def test_the_35_newton_noslip_variant_changes_only_the_force():
 
     assert forced.gripper.grip_force == 35.0
     assert replace(forced, gripper=noslip.gripper) == noslip
+
+
+def test_the_approach_stop_variant_changes_only_its_flag():
+    decided = VARIANTS["decided-realistic"](StackConfig())
+    changed = VARIANTS["decided-approach-stop-realistic"](StackConfig())
+
+    assert changed.approach.give_up_when_pressing and not decided.approach.give_up_when_pressing
+    assert replace(changed, approach=decided.approach) == decided
