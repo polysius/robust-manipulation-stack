@@ -731,10 +731,11 @@ On the held-out objects, seeds 700 to 739 with realistic imperfections, the deci
 
 ## What is being settled now
 
-Two choices are being measured under rules written before their runs, and one final run follows.
+Three choices are being measured under rules written before their runs, and one final run follows.
 
 - **The grip force** (`results/grip-study/run_dev.sh`): the hand's spring, 15 N and 35 N per finger, in the decided stack on the development objects, seeds 200 to 239, and on the held-out objects, seeds 700 to 739. The force with the most successes summed over both is kept if it has no collision; a tie goes to the lower force. If, with the low grasps adopted, that force then does worse than 35 N on the sum of the same two sets, 35 N stays.
 - **The low grasps** (`results/low-grasps/run_2x.sh`): they join `decided_stack` only if, in a cell twice as bad (as in "How far the cell can drift"), they add no collision and no planned path that collides in ground truth, on the held-out objects, seeds 700 to 739, and on the development objects, seeds 600 to 639. At twice the sizes the table's height error alone can reach 6 mm, more than the clearance.
+- **Wide grasps** (added on 2026-12-28, before any of its runs): the gelatin box gets no candidate because the padding for its unseen side pushes its width past the stroke ("Grasping thin objects"), and a confirmation object, the pear at 66 mm, sits close to the same limit. A flagged change that lets such a grasp be tried joins `decided_stack` only if it gains with no new collision and no new planned path that collides in ground truth, on the held-out objects, seeds 700 to 739, and on the development objects, seeds 200 to 239, and loses nothing net on the development objects.
 - **The final confirmation.** Then the decided stack as it stands runs once against the original defaults, both with realistic imperfections: on the confirmation objects (`--object-set confirmation`, commit ea73e5f), seeds 1000 to 1079, 240 scenes each, which no run has diagnosed or tuned on; and on the development objects, seeds 800 to 839, 120 scenes each, which no run has used. The comparison is the paired one used throughout, with collisions and planned paths that collide in ground truth. Nothing in the stack changes after these results are seen, and whatever they show is the result.
 
 ## How these were checked
