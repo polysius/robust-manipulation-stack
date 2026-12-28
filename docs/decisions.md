@@ -751,6 +751,32 @@ Three choices were measured under rules, kept below as written, and one final ru
 
   The confirmation objects were run once before: the worker that chose them ran the default stack with realistic imperfections on seeds 900 to 902, 9 trials, seconds before committing the set (`results/confirmation-objects/smoke-900.jsonl`). Its commit message says the objects were chosen without running the stack for success; the objects were picked on their meshes, settling and scripted grasps, but this run did record outcomes: 4 successes, 4 trials with no grasp (the fork twice, the screwdriver once, the cups once) and 1 failed grasp (the strawberry). A checker read them on 2026-12-28. Nothing in the stack or the set changed because of them, and the confirmation's seeds do not include 900 to 902.
 
+## Grips creep in the simulator
+
+A worker replayed the 13 grasps of the 15 N study that failed after holding the object through the lift, 2 on the development objects and 11 on the held-out objects, with 13 successes alongside (`results/transfer-drops/`, commit 2276387). Each restarted from its state after the lift with only the transfer changed (`cf15.jsonl`):
+
+| Transfer | Failures that now held, of 13 | Successes still held, of 13 |
+|---|---|---|
+| As recorded | 0 | 13 |
+| Arm held still | 0 | 12 |
+| Half speed | 0 | 10 |
+| Quarter speed | 0 | 5 |
+| Acceleration limited to 2 rad/s² | 0 | 12 |
+| Only the base joint turning | 4 | 13 |
+| MuJoCo's noslip solver, 10 passes | 11 | 13 |
+| `impratio` 100 | 8 | 13 |
+
+The object slides out of fingers that do not move. With the arm held still it drops all the same, and slower transfers lose more, since the object has longer to slide. MuJoCo's soft contacts let a loaded contact slip slowly even inside the friction cone; the noslip passes remove that slip and keep the cone. So most of these drops come from the simulator, not from the motion. In full replays with noslip on, sensing and planning included (`full15.jsonl`), 12 of the 13 drops became successes, all 13 successes stayed, 2 of 7 grasps that failed during the lift succeeded, and nothing collided. The 35 N runs show the same: noslip on the transfer alone held 29 of their 30 drops and all 26 successes, while 70 N held none of the drops and lost 11 of the successes (`cf.jsonl`).
+
+`PhysicsConfig.noslip_iterations` turns the passes on (commit 2276387, merged in 4e2cb14). It is 0 by default, as in every recorded run. It changes the simulated world, not the robot, so it is not part of the stack. No real hand's slip was measured, so noslip removes a known effect of the simulator and says nothing about what hardware would do.
+
+Every comparison so far ran both of its arms in the same simulator, so the pairs stay fair, but light and curved objects likely succeed less often than they would without the creep, and the grip study's ranking may partly reflect it.
+
+**Written before any result of the final confirmation was seen.** Two runs follow it. Neither changes the stack, and both are reported beside it, not in its place:
+
+- **The confirmation without creep:** its 720 trials again with noslip on in both arms (`default-noslip-realistic`, `decided-noslip-realistic`), to show whether its result depends on the friction model.
+- **The grip study without creep:** the spring, 15 N and 35 N with noslip on (`decided-spring-noslip-realistic`, `decided-noslip-realistic`, `decided-grip-force-35-noslip-realistic`), on the development objects, seeds 200 to 239, and the held-out objects, seeds 700 to 739. If another force wins there under the grip study's rule, the choice goes to the owner, since the confirmation will have been seen by then.
+
 ## How these were checked
 
 For each pair of questions, two reviewers answered without seeing a draft, and the decisions follow where they agreed. Then a red team argued for the rejected options and a checker tested every claim against its source.
