@@ -324,6 +324,29 @@ def _at_35_newtons(build):
 
 VARIANTS |= {f"{name}-grip-force-35": _at_35_newtons(VARIANTS[name]) for name in _DECIDED_BEFORE_THE_GRIP_STUDY}
 
+# The default and the decided stacks in a simulator whose loaded contacts do not creep
+# (PhysicsConfig.noslip_iterations), to weigh drops that the soft friction causes, and
+# the decided stack there with each force of the grip study.
+NOSLIP_ITERATIONS = 10
+
+
+def _without_creep(variant: str):
+    def change(config):
+        config = VARIANTS[variant](config)
+        return replace(config, physics=replace(config.physics, noslip_iterations=NOSLIP_ITERATIONS))
+
+    return change
+
+
+VARIANTS |= {
+    f"{name}-noslip-realistic": _without_creep(f"{name}-realistic")
+    for name in ("default", "decided", "decided-spring", "decided-grip-force-15", "decided-low-grasps")
+}
+VARIANTS["decided-grip-force-35-noslip-realistic"] = lambda config: _grip_force_35(
+    VARIANTS["decided-noslip-realistic"](config)
+)
+
+
 # Keyword arguments to sample_scene_spec. Hidden scenes put an object behind a
 # taller one; beside scenes also stand the target next to it, where D2 matters.
 SCENE_TYPES = {

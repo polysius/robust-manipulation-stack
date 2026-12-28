@@ -81,12 +81,18 @@ def test_the_low_grasp_variants_change_only_what_their_names_say():
         assert replace(changed, gripper=low.gripper) == low
 
 
+# Names first recorded after the grip study, so with no 35 N records to replay.
+ADDED_SINCE_THE_GRIP_STUDY = {"decided-noslip-realistic", "decided-low-grasps-noslip-realistic"}
+
+
 def test_every_name_the_grip_study_changed_has_a_35_newton_twin():
     # Records taken before the grip study held 35 N under these names, and must replay.
     for name, build in VARIANTS.items():
         config = build(StackConfig())
         held_the_decided_force = config.gripper.grip_force == 15.0 and "grip-force-15" not in name
         if not name.startswith("decided") or name.endswith("-grip-force-35") or not held_the_decided_force:
+            continue
+        if name in ADDED_SINCE_THE_GRIP_STUDY:
             continue
 
         twin = VARIANTS[f"{name}-grip-force-35"](StackConfig())
@@ -100,3 +106,21 @@ def test_the_stroke_padding_variant_changes_only_its_flag():
 
     assert changed.grasp.padding_may_use_margin and not decided.grasp.padding_may_use_margin
     assert replace(changed, grasp=decided.grasp) == decided
+
+
+def test_the_noslip_variants_change_only_the_contact_solver():
+    for name in ("default", "decided", "decided-spring", "decided-grip-force-15", "decided-low-grasps"):
+        base = VARIANTS[f"{name}-realistic"](StackConfig())
+        noslip = VARIANTS[f"{name}-noslip-realistic"](StackConfig())
+
+        assert base.physics.noslip_iterations == 0
+        assert noslip.physics.noslip_iterations > 0
+        assert replace(noslip, physics=base.physics) == base
+
+
+def test_the_35_newton_noslip_variant_changes_only_the_force():
+    noslip = VARIANTS["decided-noslip-realistic"](StackConfig())
+    forced = VARIANTS["decided-grip-force-35-noslip-realistic"](StackConfig())
+
+    assert forced.gripper.grip_force == 35.0
+    assert replace(forced, gripper=noslip.gripper) == noslip

@@ -379,6 +379,7 @@ def build_scene(spec: SceneSpec, config: StackConfig, rng: np.random.Generator |
     mjspec = mujoco.MjSpec.from_file(str(assets.panda_xml()))
     mjspec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     mjspec.option.impratio = 10.0
+    mjspec.option.noslip_iterations = config.physics.noslip_iterations
     _prepare_robot(mjspec)
     imperfections = Imperfections()
     if rng is not None:

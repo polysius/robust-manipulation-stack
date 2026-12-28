@@ -2,7 +2,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from robust_manipulation.config import GripperConfig, StackConfig
+from robust_manipulation.config import GripperConfig, PhysicsConfig, StackConfig
 from robust_manipulation.sim.execution import Executor
 from robust_manipulation.sim.scene import (
     TCP_SITE_NAME,
@@ -192,3 +192,39 @@ def test_closing_on_air_with_a_set_grip_force_still_reads_empty(forceful_scene):
     closed = Executor(forceful_scene).close_gripper()
 
     assert closed.finger_opening == pytest.approx(0.0, abs=0.002)
+
+
+ORANGE = "017_orange"
+
+
+def grasp_the_orange_high_and_hold(noslip_iterations: int) -> bool:
+    """Lift an orange by pads 21 mm above its middle, then hold the arm still."""
+    config = StackConfig(
+        gripper=GripperConfig(grip_force=15.0),
+        physics=PhysicsConfig(noslip_iterations=noslip_iterations),
+    )
+    scene = build_scene(SceneSpec([ObjectPlacement(ORANGE, "ycb", (0.50, 0.05))], ORANGE), config)
+    executor = Executor(scene)
+    center = scene.data.xipos[scene.target_body_id].copy()
+    height = center[2] + 0.021
+    above = top_down_path(scene, center[:2], [0.25], IK_SEED)
+    down = top_down_path(scene, center[:2], np.linspace(0.20, height, 9), above[-1])
+    executor.follow(np.vstack([above, down]))
+    executor.close_gripper()
+    lift = top_down_path(scene, center[:2], np.linspace(height + 0.02, height + 0.20, 10), down[-1])
+    executor.follow(lift)
+    assert executor.grasp_succeeded(scene.target_body_id, min_lift=0.1)
+
+    for _ in range(int(15.0 / scene.model.opt.timestep)):
+        executor._step({})
+    return executor.grasp_succeeded(scene.target_body_id, min_lift=0.1)
+
+
+# The grip is well inside the friction cone: the pads touch the fruit about 35 degrees
+# above its middle, and the friction angle is atan(1.5), 56 degrees.
+def test_soft_friction_lets_a_still_grip_creep_off_a_curved_side():
+    assert not grasp_the_orange_high_and_hold(noslip_iterations=0)
+
+
+def test_the_noslip_solver_holds_the_same_still_grip():
+    assert grasp_the_orange_high_and_hold(noslip_iterations=10)
